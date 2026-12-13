@@ -5,11 +5,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getStore } from '@netlify/blobs';
 import { createDefaultState } from './defaultData.js';
 import { inspectProfile } from './scrapers.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const IS_SERVERLESS = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
+let __dirname = process.cwd();
+try {
+  __dirname = path.dirname(fileURLToPath(import.meta.url));
+} catch {
+  // Fallback when bundled by esbuild
+}
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'tracker-db.json');
 const DIST_DIR = path.join(__dirname, '..', 'dist');
@@ -64,92 +73,116 @@ function requireAuth(req, res, next) {
   next();
 }
 
+function migrateDb(db) {
+  let changed = false;
+  const lc = db.sections?.find((s) => s.id === 'sec-leetcode');
+  if (lc && Array.isArray(lc.items)) {
+    const nextItems = [];
+    for (const it of lc.items) {
+      if (it.id === 'item-lc-dsa-quest' && it.title.includes('&')) {
+        changed = true;
+        nextItems.push(
+          { ...it, title: 'DSA Quest', subItems: [] },
+          {
+            id: 'item-lc-sysdesign-quest',
+            title: 'System Design Quest',
+            frequency: 'weekly',
+            target: 2,
+            unit: 'quests',
+            notes: 'Weekly system design quest',
+            completedDates: {},
+            streak: 0,
+            totalCompleted: 0,
+            subItems: [],
+            createdAt: it.createdAt || new Date().toISOString(),
+          }
+        );
+      } else if (it.id === 'item-lc-sql-quest' && it.title.includes('&')) {
+        changed = true;
+        nextItems.push(
+          { ...it, title: 'SQL Quest', subItems: [] },
+          {
+            id: 'item-lc-maths-quest',
+            title: 'Maths Quest',
+            frequency: 'two_per_week',
+            target: 2,
+            unit: 'quests',
+            notes: 'Two days a week target',
+            completedDates: {},
+            streak: 0,
+            totalCompleted: 0,
+            subItems: [],
+            createdAt: it.createdAt || new Date().toISOString(),
+          }
+        );
+      } else {
+        nextItems.push(it);
+      }
+    }
+    if (changed) lc.items = nextItems;
+  }
+  if (db.sections && !db.sections.some((s) => s.id === 'sec-exercise')) {
+    changed = true;
+    db.sections.push({
+      id: 'sec-exercise',
+      name: 'Exercise',
+      platform: 'custom',
+      icon: 'Flame',
+      color: 'orange',
+      profileUrl: '',
+      description: 'Physical fitness — 3 to 4 days per week',
+      syncedStats: null,
+      lastSyncedAt: null,
+      items: [
+        {
+          id: 'item-exercise-main',
+          title: 'Exercise',
+          frequency: 'custom_days',
+          target: 4,
+          unit: 'days',
+          notes: '3–4 days a week',
+          completedDates: {},
+          streak: 0,
+          totalCompleted: 0,
+          subItems: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+  }
+  return { db, changed };
+}
+
 async function readDb() {
+  if (IS_SERVERLESS) {
+    try {
+      const store = getStore('mai-tracker');
+      const raw = await store.get('tracker-db', { type: 'json' });
+      if (raw) {
+        const { db, changed } = migrateDb(raw);
+        if (changed) await store.setJSON('tracker-db', db);
+        return db;
+      }
+    } catch {
+      // Fall through to create initial state
+    }
+    const initial = createDefaultState();
+    initial.profile.hunterName = ADMIN_USERNAME;
+    try {
+      const store = getStore('mai-tracker');
+      await store.setJSON('tracker-db', initial);
+    } catch {
+      // Ignore if blobs unavailable in local test
+    }
+    return initial;
+  }
+
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
     const raw = await fs.readFile(DB_FILE, 'utf-8');
-    const db = JSON.parse(raw);
-    // One-time migration: split combined LeetCode quests into separate quests
-    const lc = db.sections?.find((s) => s.id === 'sec-leetcode');
-    if (lc && Array.isArray(lc.items)) {
-      let changed = false;
-      const nextItems = [];
-      for (const it of lc.items) {
-        if (it.id === 'item-lc-dsa-quest' && it.title.includes('&')) {
-          changed = true;
-          nextItems.push(
-            { ...it, title: 'DSA Quest', subItems: [] },
-            {
-              id: 'item-lc-sysdesign-quest',
-              title: 'System Design Quest',
-              frequency: 'weekly',
-              target: 2,
-              unit: 'quests',
-              notes: 'Weekly system design quest',
-              completedDates: {},
-              streak: 0,
-              totalCompleted: 0,
-              subItems: [],
-              createdAt: it.createdAt || new Date().toISOString(),
-            }
-          );
-        } else if (it.id === 'item-lc-sql-quest' && it.title.includes('&')) {
-          changed = true;
-          nextItems.push(
-            { ...it, title: 'SQL Quest', subItems: [] },
-            {
-              id: 'item-lc-maths-quest',
-              title: 'Maths Quest',
-              frequency: 'two_per_week',
-              target: 2,
-              unit: 'quests',
-              notes: 'Two days a week target',
-              completedDates: {},
-              streak: 0,
-              totalCompleted: 0,
-              subItems: [],
-              createdAt: it.createdAt || new Date().toISOString(),
-            }
-          );
-        } else {
-          nextItems.push(it);
-        }
-      }
-      if (changed) {
-        lc.items = nextItems;
-      }
-      if (db.sections && !db.sections.some((s) => s.id === 'sec-exercise')) {
-        changed = true;
-        db.sections.push({
-          id: 'sec-exercise',
-          name: 'Exercise',
-          platform: 'custom',
-          icon: 'Flame',
-          color: 'orange',
-          profileUrl: '',
-          description: 'Physical fitness — 3 to 4 days per week',
-          syncedStats: null,
-          lastSyncedAt: null,
-          items: [
-            {
-              id: 'item-exercise-main',
-              title: 'Exercise',
-              frequency: 'custom_days',
-              target: 4,
-              unit: 'days',
-              notes: '3–4 days a week',
-              completedDates: {},
-              streak: 0,
-              totalCompleted: 0,
-              subItems: [],
-              createdAt: new Date().toISOString(),
-            },
-          ],
-        });
-      }
-      if (changed) {
-        await fs.writeFile(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
-      }
+    const { db, changed } = migrateDb(JSON.parse(raw));
+    if (changed) {
+      await fs.writeFile(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
     }
     return db;
   } catch {
@@ -161,6 +194,11 @@ async function readDb() {
 }
 
 async function writeDb(state) {
+  if (IS_SERVERLESS) {
+    const store = getStore('mai-tracker');
+    await store.setJSON('tracker-db', state);
+    return;
+  }
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.writeFile(DB_FILE, JSON.stringify(state, null, 2), 'utf-8');
 }
@@ -364,20 +402,24 @@ Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth 
   }
 });
 
-// Serve built frontend in production if dist/ exists
-try {
-  await fs.access(DIST_DIR);
-  app.use(express.static(DIST_DIR));
-  app.use((req, res, next) => {
-    if (req.method === 'GET' && !req.path.startsWith('/api')) {
-      return res.sendFile(path.join(DIST_DIR, 'index.html'));
-    }
-    next();
+if (!IS_SERVERLESS) {
+  // Serve built frontend in production if dist/ exists
+  try {
+    await fs.access(DIST_DIR);
+    app.use(express.static(DIST_DIR));
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && !req.path.startsWith('/api')) {
+        return res.sendFile(path.join(DIST_DIR, 'index.html'));
+      }
+      next();
+    });
+  } catch {
+    // Dev mode uses Vite dev server
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Mai Tracker API] Running on http://0.0.0.0:${PORT}`);
   });
-} catch {
-  // Dev mode uses Vite dev server
 }
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`[Mai Tracker API] Running on http://0.0.0.0:${PORT}`);
-});
+export { app };
