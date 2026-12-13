@@ -191,7 +191,23 @@ export function normalizeState(data) {
     });
   }
 
-  return { ...data, sections };
+  return {
+    ...data,
+    sections,
+    maiChat: data.maiChat || {
+      activeThreadId: 'thread-default',
+      memory: [],
+      threads: [
+        {
+          id: 'thread-default',
+          title: 'Daily Check-In',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          messages: [],
+        },
+      ],
+    },
+  };
 }
 
 export const DEFAULT_RULES = {

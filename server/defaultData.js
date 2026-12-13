@@ -30,6 +30,19 @@ export function createDefaultState() {
       xpBelowMin: 2,
       strictAfterLowDays: 5,
     },
+    maiChat: {
+      activeThreadId: 'thread-default',
+      memory: [],
+      threads: [
+        {
+          id: 'thread-default',
+          title: 'Daily Check-In',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          messages: [],
+        },
+      ],
+    },
     sections: [
       {
         id: 'sec-leetcode',

@@ -289,10 +289,24 @@ function getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }) {
     : `You're at ${todayChecks} checks today. Remember: minimum 6 checks to unlock XP, and 7+ to stay off my radar. What's your plan for the next 30 minutes?`;
 }
 
+function extractMemoryNote(message = '') {
+  const trimmed = message.trim();
+  if (trimmed.length < 12) return null;
+  if (
+    /\b(will start|starting|tomorrow|exam|interview|focus on|goal|prefer|busy|schedule|target|plan|promise)\b/i.test(
+      trimmed
+    )
+  ) {
+    return `${new Date().toISOString().slice(0, 10)}: ${trimmed.slice(0, 140)}`;
+  }
+  return null;
+}
+
 app.post('/api/mai-sensei', requireAuth, async (req, res) => {
   const {
     message = '',
     history = [],
+    memory = [],
     todayChecks = 0,
     lowDays = 0,
     rankInfo = {},
@@ -303,6 +317,7 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
   const apiKey = userApiKey || process.env.GEMINI_API_KEY;
   const minChecks = fullContext?.rules?.minDailyChecks || 6;
   const strictDays = fullContext?.rules?.strictAfterLowDays || 5;
+  const memoryNote = extractMemoryNote(message);
 
   const tone =
     todayChecks >= minChecks + 2
@@ -317,6 +332,7 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
     return res.json({
       ok: true,
       mode: 'local',
+      memoryNote,
       advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
     });
   }
@@ -326,16 +342,24 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
       ? JSON.stringify(fullContext)
       : JSON.stringify({ rankInfo, todayChecks, lowDays, summary: summary.slice(0, 8) });
 
-    const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study & life accountability mentor. Talk naturally like a real mentor who knows all of Hemanth's data.
-Here is Hemanth's complete live tracker data (ranks, XP, rules, all sections, quests, sub-quests, streaks, and synced LeetCode/GitHub/CodeChef/GfG/HackerRank stats):
+    const memoryBlock =
+      Array.isArray(memory) && memory.length > 0
+        ? `\nSession Memory (things Hemanth previously shared with you):\n- ${memory.slice(-12).join('\n- ')}`
+        : '';
+
+    const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study & life accountability mentor. Talk naturally like a real person who knows all of Hemanth's data and remembers past conversations.
+Hemanth may address you using any natural variation or honorific (such as Mai, Mai-san, Mai sensei, Sensei, Mai-chan, Coach, etc.) — always recognize he is speaking to you and respond naturally.
+
+Here is Hemanth's complete live tracker data (ranks, XP, rules, all sections, quests, sub-quests, streaks, and synced platform stats):
 ${contextBlock}
+${memoryBlock}
 
 Required tone right now: ${tone}
-Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown). Reference specific quests, streaks, or synced stats from his data when relevant.`;
+Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown). Reference specific quests, streaks, or past commitments when relevant.`;
 
     // Ensure contents starts with a 'user' turn and alternates cleanly
     const rawTurns = [
-      ...history.slice(-8).map((m) => ({
+      ...history.slice(-12).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.text }],
       })),
@@ -388,15 +412,17 @@ Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth 
       return res.json({
         ok: true,
         mode: 'local-fallback',
+        memoryNote,
         advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
       });
     }
 
-    res.json({ ok: true, mode: 'gemini', advice });
+    res.json({ ok: true, mode: 'gemini', memoryNote, advice });
   } catch {
     res.json({
       ok: true,
       mode: 'local-fallback',
+      memoryNote,
       advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
     });
   }

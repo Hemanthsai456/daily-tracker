@@ -810,6 +810,12 @@ export default function App() {
         onOpenChange={setMaiOpen}
         state={state}
         authToken={authToken}
+        onUpdateMaiChat={(nextMaiChat) =>
+          updateTrackerState((prev) => ({
+            ...prev,
+            maiChat: nextMaiChat,
+          }))
+        }
       />
 
       {toast && (
