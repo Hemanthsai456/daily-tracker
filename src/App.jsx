@@ -181,7 +181,10 @@ export default function App() {
   }
 
   function calcDailyXp(checkCount) {
-    return checkCount >= MIN_DAILY_CHECKS_FOR_XP ? checkCount * XP_PER_CHECK : 0;
+    if (checkCount <= 0) return 0;
+    return checkCount < MIN_DAILY_CHECKS_FOR_XP
+      ? checkCount * 2
+      : checkCount * XP_PER_CHECK;
   }
 
   function handleIncrementItem(sectionId, itemId) {
@@ -225,10 +228,10 @@ export default function App() {
     });
 
     if (justCompleted) fireConfetti();
-    if (xpDelta > 0) {
-      showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
+    if (afterChecks < MIN_DAILY_CHECKS_FOR_XP) {
+      showToast(`+${xpDelta} XP (${afterChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks today)`);
     } else {
-      showToast(`Logged (${afterChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks to unlock XP)`);
+      showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
     }
   }
 
