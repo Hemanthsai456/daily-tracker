@@ -330,12 +330,28 @@ export function SettingsModal({
   const [hunterName, setHunterName] = useState(state.profile?.hunterName || 'Hemanth');
   const [githubToken, setGithubToken] = useState(state.settings?.githubToken || '');
   const [geminiApiKey, setGeminiApiKey] = useState(state.settings?.geminiApiKey || '');
+  const [minDailyChecks, setMinDailyChecks] = useState(state.rules?.minDailyChecks ?? 6);
+  const [xpBelowMin, setXpBelowMin] = useState(state.rules?.xpBelowMin ?? 2);
+  const [xpPerCheck, setXpPerCheck] = useState(state.rules?.xpPerCheck ?? 4);
+  const [strictAfterLowDays, setStrictAfterLowDays] = useState(
+    state.rules?.strictAfterLowDays ?? 5
+  );
 
   if (!open) return null;
 
   function handleSave(e) {
     e.preventDefault();
-    onSaveSettings({ hunterName, githubToken, geminiApiKey });
+    onSaveSettings({
+      hunterName,
+      githubToken,
+      geminiApiKey,
+      rules: {
+        minDailyChecks: Math.max(1, Number(minDailyChecks) || 6),
+        xpBelowMin: Math.max(0, Number(xpBelowMin) || 2),
+        xpPerCheck: Math.max(1, Number(xpPerCheck) || 4),
+        strictAfterLowDays: Math.max(1, Number(strictAfterLowDays) || 5),
+      },
+    });
     onClose();
   }
 
@@ -386,6 +402,53 @@ export function SettingsModal({
               placeholder="AIza... (or set GEMINI_API_KEY in .env)"
               className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white"
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 border-t border-slate-800 pt-3 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Min Checks/Day</label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={minDailyChecks}
+                onChange={(e) => setMinDailyChecks(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">XP Below Min</label>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                value={xpBelowMin}
+                onChange={(e) => setXpBelowMin(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">XP At/Above Min</label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={xpPerCheck}
+                onChange={(e) => setXpPerCheck(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Strict After Days</label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={strictAfterLowDays}
+                onChange={(e) => setStrictAfterLowDays(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-3">

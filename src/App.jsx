@@ -8,6 +8,7 @@ import CheckInView from './components/CheckInView';
 import QuestCard from './components/QuestCard';
 import ProfileSyncPanel from './components/ProfileSyncPanel';
 import RemindersView from './components/RemindersView';
+import MaiSenseiDrawer from './components/MaiSenseiDrawer';
 import {
   AddQuestModal,
   AddSectionModal,
@@ -16,9 +17,8 @@ import {
 import { SectionIcon } from './components/IconPicker';
 import {
   COLOR_THEMES,
+  DEFAULT_RULES,
   FREQUENCY_OPTIONS,
-  MIN_DAILY_CHECKS_FOR_XP,
-  XP_PER_CHECK,
   getChecksForDate,
   getItemProgress,
   getMaiSenseiStatus,
@@ -40,6 +40,7 @@ export default function App() {
   const [addSectionOpen, setAddSectionOpen] = useState(false);
   const [addQuestOpen, setAddQuestOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [maiOpen, setMaiOpen] = useState(false);
   const [toast, setToast] = useState('');
 
   const saveTimerRef = useRef(null);
@@ -143,8 +144,9 @@ export default function App() {
 
       if (hhmm === state.profile.reminderTime && lastNotifiedDateRef.current !== today) {
         lastNotifiedDateRef.current = today;
-        const mai = getMaiSenseiStatus(state.sections);
-        if (mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP) {
+        const rules = state.rules || DEFAULT_RULES;
+        const mai = getMaiSenseiStatus(state.sections, rules);
+        if (mai.todayChecks <= rules.minDailyChecks) {
           new Notification(`Mai Sensei (${mai.headline})`, {
             body: mai.message,
           });
@@ -180,11 +182,12 @@ export default function App() {
     });
   }
 
-  function calcDailyXp(checkCount) {
+  function calcDailyXp(checkCount, rules = state?.rules || DEFAULT_RULES) {
     if (checkCount <= 0) return 0;
-    return checkCount < MIN_DAILY_CHECKS_FOR_XP
-      ? checkCount * 2
-      : checkCount * XP_PER_CHECK;
+    const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
+    const xpNormal = Number(rules?.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
+    const xpBelow = Number(rules?.xpBelowMin) || DEFAULT_RULES.xpBelowMin;
+    return checkCount < minChecks ? checkCount * xpBelow : checkCount * xpNormal;
   }
 
   function handleIncrementItem(sectionId, itemId) {
@@ -227,9 +230,10 @@ export default function App() {
       };
     });
 
+    const minChecks = Number(state?.rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
     if (justCompleted) fireConfetti();
-    if (afterChecks < MIN_DAILY_CHECKS_FOR_XP) {
-      showToast(`+${xpDelta} XP (${afterChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks today)`);
+    if (afterChecks < minChecks) {
+      showToast(`+${xpDelta} XP (${afterChecks}/${minChecks} checks today)`);
     } else {
       showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
     }
@@ -304,9 +308,10 @@ export default function App() {
     });
 
     if (isToday) {
+      const minChecks = Number(state?.rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
       if (xpDelta > 0) showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
-      else if (xpDelta === 0 && afterChecks < MIN_DAILY_CHECKS_FOR_XP) {
-        showToast(`${afterChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks today to unlock XP`);
+      else if (xpDelta === 0 && afterChecks < minChecks) {
+        showToast(`${afterChecks}/${minChecks} checks today to unlock XP`);
       }
     }
   }
@@ -522,11 +527,12 @@ export default function App() {
     );
   }
 
-  function handleSaveSettings({ hunterName, githubToken, geminiApiKey }) {
+  function handleSaveSettings({ hunterName, githubToken, geminiApiKey, rules }) {
     updateTrackerState((prev) => ({
       ...prev,
       profile: { ...prev.profile, hunterName: hunterName || 'Hemanth' },
       settings: { ...prev.settings, githubToken, geminiApiKey },
+      rules: rules || prev.rules || DEFAULT_RULES,
     }));
     showToast('Settings saved');
   }
@@ -792,6 +798,13 @@ export default function App() {
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onResetDefaults={handleResetDefaults}
+      />
+
+      <MaiSenseiDrawer
+        open={maiOpen}
+        onOpenChange={setMaiOpen}
+        state={state}
+        authToken={authToken}
       />
 
       {toast && (

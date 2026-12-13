@@ -258,19 +258,22 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
     todayChecks = 0,
     lowDays = 0,
     rankInfo = {},
+    fullContext = null,
     summary = [],
     userApiKey,
   } = req.body || {};
   const apiKey = userApiKey || process.env.GEMINI_API_KEY;
+  const minChecks = fullContext?.rules?.minDailyChecks || 6;
+  const strictDays = fullContext?.rules?.strictAfterLowDays || 5;
 
   const tone =
-    todayChecks >= 8
-      ? 'very appreciative and energized (he is on track to rank up this month!)'
-      : todayChecks >= 7
-      ? 'warm and encouraging (he cleared the 7+ check mark today)'
-      : lowDays >= 5
-      ? 'STRICT, BLUNT, AND RUDE — he has had <= 6 checks for 5+ days in a row. Call out his slacking directly, accept no weak excuses, and demand he log checks right now.'
-      : 'firm and inquisitive — he has <= 6 checks today, ask him what happened and push him to unlock XP (min 6) and hit 7+ checks.';
+    todayChecks >= minChecks + 2
+      ? 'very appreciative, warm, and energized (he is on track to rank up this month!)'
+      : todayChecks >= minChecks + 1
+      ? 'warm and encouraging (he cleared the safe daily check mark today)'
+      : lowDays >= strictDays
+      ? `STRICT, BLUNT, AND RUDE — he has had <= ${minChecks} checks for ${lowDays} days in a row. Call out his slacking directly, accept no weak excuses, and demand action.`
+      : `firm and inquisitive — he has <= ${minChecks} checks today, ask him what happened and push him to hit ${minChecks + 1}+ checks.`;
 
   if (!apiKey) {
     return res.json({
@@ -281,46 +284,53 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
   }
 
   try {
-    const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study accountability mentor.
-Current stats:
-- Rank: ${rankInfo.rank || 'F-Rank'} (Level ${rankInfo.level || 1}, ${rankInfo.xpInLevel || 0}/${rankInfo.xpForLevel || 120} XP)
-- Today's check-ins: ${todayChecks} (Rule: <6 earns 0 XP, 6 unlocks XP, 7+ is good, 8-10/day ranks up 1 rank/month)
-- Consecutive days with <=6 checks: ${lowDays}
-- Required tone right now: ${tone}
-- Pending/Current quests: ${JSON.stringify(summary.slice(0, 8))}
+    const contextBlock = fullContext
+      ? JSON.stringify(fullContext)
+      : JSON.stringify({ rankInfo, todayChecks, lowDays, summary: summary.slice(0, 8) });
 
-Keep replies concise (2-4 sentences). Respond directly to Hemanth's message if provided.`;
+    const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study & life accountability mentor. Talk naturally like a real mentor who knows all of Hemanth's data.
+Here is Hemanth's complete live tracker data (ranks, XP, rules, all sections, quests, sub-quests, streaks, and synced LeetCode/GitHub/CodeChef/GfG/HackerRank stats):
+${contextBlock}
+
+Required tone right now: ${tone}
+Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown). Reference specific quests, streaks, or synced stats from his data when relevant.`;
 
     const contents = [
       { role: 'user', parts: [{ text: systemPrompt }] },
-      ...history.slice(-6).map((m) => ({
+      ...history.slice(-8).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.text }],
       })),
       ...(message ? [{ role: 'user', parts: [{ text: message }] }] : []),
     ];
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents }),
-      }
-    );
+    const modelsToTry = ['gemini-flash-latest', 'gemini-2.5-flash-lite'];
+    let advice = null;
 
-    if (!response.ok) {
+    for (const model of modelsToTry) {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents }),
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+      if (response.ok) {
+        const data = await response.json();
+        advice = data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+        if (advice) break;
+      }
+    }
+
+    if (!advice) {
       return res.json({
         ok: true,
         mode: 'local-fallback',
         advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
       });
     }
-
-    const data = await response.json();
-    const advice =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-      getLocalMaiReply({ todayChecks, lowDays, rankInfo, message });
 
     res.json({ ok: true, mode: 'gemini', advice });
   } catch {

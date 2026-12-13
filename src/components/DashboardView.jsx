@@ -31,7 +31,8 @@ export default function DashboardView({
   );
 
   const suggestions = buildSmartSuggestions(state.sections);
-  const mai = getMaiSenseiStatus(state.sections);
+  const rules = state.rules || { minDailyChecks: 6, xpPerCheck: 4, xpBelowMin: 2, strictAfterLowDays: 5 };
+  const mai = getMaiSenseiStatus(state.sections, rules);
 
   const bannerStyle =
     mai.mood === 'strict'
@@ -50,7 +51,7 @@ export default function DashboardView({
           </span>
           <p className="mt-0.5 text-[11px] opacity-90">{mai.message}</p>
         </div>
-        {mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP && (
+        {mai.todayChecks <= rules.minDailyChecks && (
           <button
             onClick={onOpenReminders}
             className="flex shrink-0 items-center gap-1.5 rounded-lg border border-current/30 bg-black/20 px-3 py-1.5 text-[11px] font-semibold hover:bg-black/30"
@@ -120,7 +121,7 @@ export default function DashboardView({
               All daily and weekly targets are cleared! Great consistency today.
             </div>
           ) : (
-            <div className="divide-y divide-slate-800/80">
+            <div className="max-h-[420px] divide-y divide-slate-800/80 overflow-y-auto pr-1">
               {suggestions.map((sug) => (
                 <div
                   key={sug.itemId}

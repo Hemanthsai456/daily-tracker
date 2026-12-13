@@ -194,6 +194,13 @@ export function normalizeState(data) {
   return { ...data, sections };
 }
 
+export const DEFAULT_RULES = {
+  minDailyChecks: 6,
+  xpPerCheck: 4,
+  xpBelowMin: 2,
+  strictAfterLowDays: 5,
+};
+
 export const MIN_DAILY_CHECKS_FOR_XP = 6;
 export const XP_PER_CHECK = 4;
 
@@ -261,13 +268,14 @@ export function getChecksForDate(sections = [], dateKey) {
   return total;
 }
 
-export function getLowCheckDaysStreak(sections = []) {
+export function getLowCheckDaysStreak(sections = [], rules = DEFAULT_RULES) {
+  const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
   let lowDays = 0;
   const cursor = new Date();
   for (let i = 0; i < 14; i++) {
     const key = formatDateKey(cursor);
     const count = getChecksForDate(sections, key);
-    if (count <= MIN_DAILY_CHECKS_FOR_XP) {
+    if (count <= minChecks) {
       lowDays += 1;
       cursor.setDate(cursor.getDate() - 1);
     } else {
@@ -277,12 +285,14 @@ export function getLowCheckDaysStreak(sections = []) {
   return lowDays;
 }
 
-export function getMaiSenseiStatus(sections = []) {
+export function getMaiSenseiStatus(sections = [], rules = DEFAULT_RULES) {
+  const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
+  const strictDays = Number(rules?.strictAfterLowDays) || DEFAULT_RULES.strictAfterLowDays;
   const todayKey = getTodayKey();
   const todayChecks = getChecksForDate(sections, todayKey);
-  const lowDays = getLowCheckDaysStreak(sections);
+  const lowDays = getLowCheckDaysStreak(sections, rules);
 
-  if (todayChecks >= 10) {
+  if (todayChecks >= minChecks + 4) {
     return {
       mood: 'ecstatic',
       todayChecks,
@@ -291,42 +301,42 @@ export function getMaiSenseiStatus(sections = []) {
       message: `Impressive work, Hemanth. At ${todayChecks} checks a day, you'll clear a full rank every month.`,
     };
   }
-  if (todayChecks >= 8) {
+  if (todayChecks >= minChecks + 2) {
     return {
       mood: 'proud',
       todayChecks,
       lowDays,
       headline: `${todayChecks} checks today — Rank-up pace!`,
-      message: `Great momentum today (${todayChecks} checks). Keep hitting 8–10 daily and your next rank is right around the corner.`,
+      message: `Great momentum today (${todayChecks} checks). Keep hitting ${minChecks + 2}–${minChecks + 4} daily and your next rank is right around the corner.`,
     };
   }
-  if (todayChecks >= 7) {
+  if (todayChecks >= minChecks + 1) {
     return {
       mood: 'good',
       todayChecks,
       lowDays,
       headline: `${todayChecks} checks today — Safe & steady`,
-      message: `You passed the 7-check mark today. Solid consistency — push for 8+ if you want faster rank-ups.`,
+      message: `You passed the ${minChecks + 1}-check mark today. Solid consistency — push for ${minChecks + 2}+ if you want faster rank-ups.`,
     };
   }
-  if (lowDays >= 5) {
+  if (lowDays >= strictDays) {
     return {
       mood: 'strict',
       todayChecks,
       lowDays,
-      headline: `Strict Alert: ${lowDays} days at ≤ 6 checks`,
-      message: `${lowDays} days in a row without proper check-ins (${todayChecks} today). Stop making excuses — lock in and clear at least 7 checks right now.`,
+      headline: `Strict Alert: ${lowDays} days at ≤ ${minChecks} checks`,
+      message: `${lowDays} days in a row without proper check-ins (${todayChecks} today). Stop making excuses — lock in and clear at least ${minChecks + 1} checks right now.`,
     };
   }
   return {
     mood: 'warning',
     todayChecks,
     lowDays,
-    headline: `${todayChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks today (XP locked)`,
+    headline: `${todayChecks}/${minChecks} checks today`,
     message:
-      todayChecks < MIN_DAILY_CHECKS_FOR_XP
-        ? `You need at least ${MIN_DAILY_CHECKS_FOR_XP} checks today before XP unlocks. What's holding you back?`
-        : `You hit ${MIN_DAILY_CHECKS_FOR_XP} checks — XP is unlocked, but ≤ 6 is the bare minimum. Aim for 7+!`,
+      todayChecks < minChecks
+        ? `You're at ${todayChecks}/${minChecks} checks today (+${rules?.xpBelowMin ?? 2} XP each). Hit ${minChecks} to unlock ${rules?.xpPerCheck ?? 4} XP/check!`
+        : `You hit ${minChecks} checks, but ≤ ${minChecks} is the bare minimum. Aim for ${minChecks + 1}+!`,
   };
 }
 
@@ -363,7 +373,7 @@ export function buildSmartSuggestions(sections = []) {
     }
   }
 
-  return suggestions.slice(0, 6);
+  return suggestions;
 }
 
 export const COLOR_THEMES = {

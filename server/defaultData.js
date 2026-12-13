@@ -23,6 +23,12 @@ export function createDefaultState() {
       geminiApiKey: '',
       autoSyncOnLoad: false,
     },
+    rules: {
+      minDailyChecks: 6,
+      xpPerCheck: 4,
+      xpBelowMin: 2,
+      strictAfterLowDays: 5,
+    },
     sections: [
       {
         id: 'sec-leetcode',
