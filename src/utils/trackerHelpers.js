@@ -116,6 +116,30 @@ export function calculateStreak(completedDates = {}) {
 export function normalizeState(data) {
   if (!data || !Array.isArray(data.sections)) return data;
   const sections = data.sections.map((sec) => {
+    if (sec.id === 'sec-gfg') {
+      const nextItems = (sec.items || []).map((it) => {
+        if (it.id === 'item-gfg-60' && it.title.includes('60 Days') && !it.title.includes('160')) {
+          return {
+            ...it,
+            title: '160 Days DSA Challenge',
+            notes: 'Stay locked in for 160 days',
+            subItems: (it.subItems || []).map((s) =>
+              s.title.includes('60-day')
+                ? { ...s, title: 'Complete today’s 160-day challenge problem' }
+                : s
+            ),
+          };
+        }
+        return it;
+      });
+      return {
+        ...sec,
+        description: sec.description?.includes('60 Days')
+          ? '160 Days DSA Challenge & POTD'
+          : sec.description,
+        items: nextItems,
+      };
+    }
     if (sec.id === 'sec-leetcode' && Array.isArray(sec.items)) {
       const nextItems = [];
       for (const it of sec.items) {

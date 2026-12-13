@@ -123,6 +123,22 @@ function migrateDb(db) {
     }
     if (changed) lc.items = nextItems;
   }
+  const gfg = db.sections?.find((s) => s.id === 'sec-gfg');
+  if (gfg) {
+    if (gfg.description?.includes('60 Days')) {
+      gfg.description = '160 Days DSA Challenge & POTD';
+      changed = true;
+    }
+    const gfgItem = gfg.items?.find((it) => it.id === 'item-gfg-60');
+    if (gfgItem && gfgItem.title.includes('60 Days') && !gfgItem.title.includes('160')) {
+      gfgItem.title = '160 Days DSA Challenge';
+      gfgItem.notes = 'Stay locked in for 160 days';
+      if (gfgItem.subItems?.[0]?.title?.includes('60-day')) {
+        gfgItem.subItems[0].title = 'Complete today’s 160-day challenge problem';
+      }
+      changed = true;
+    }
+  }
   if (db.sections && !db.sections.some((s) => s.id === 'sec-exercise')) {
     changed = true;
     db.sections.push({

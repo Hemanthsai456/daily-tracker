@@ -219,6 +219,13 @@ export async function inspectCodeChef(profileUrl) {
 }
 
 export async function inspectGfG(profileUrl) {
+  const raw = (profileUrl || '').trim();
+  const isChallengeOrCourseUrl =
+    raw.includes('geeksforgeeks.org') && !/\/user\//i.test(raw);
+  if (isChallengeOrCourseUrl) {
+    return inspectGenericProfile(raw, 'gfg');
+  }
+
   const username = extractUsername(profileUrl, [
     /geeksforgeeks\.org\/user\/([^/?#]+)/i,
     /auth\.geeksforgeeks\.org\/user\/([^/?#]+)/i,

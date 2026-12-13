@@ -82,6 +82,8 @@ export default function MaiSenseiDrawer({
           frequency: it.frequency,
           progress: `${p.current}/${p.target} ${it.unit || 'tasks'} ${p.periodLabel}`,
           complete: p.isComplete,
+          totalDaysLogged: Object.values(it.completedDates || {}).filter((v) => v > 0).length,
+          notes: it.notes || '',
           streakDays: calculateStreak(it.completedDates),
           subItemsDone: (it.subItems || []).filter((s) => s.done).map((s) => s.title),
           subItemsPending: (it.subItems || []).filter((s) => !s.done).map((s) => s.title),
