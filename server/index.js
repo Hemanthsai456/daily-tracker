@@ -295,32 +295,54 @@ ${contextBlock}
 Required tone right now: ${tone}
 Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown). Reference specific quests, streaks, or synced stats from his data when relevant.`;
 
-    const contents = [
-      { role: 'user', parts: [{ text: systemPrompt }] },
+    // Ensure contents starts with a 'user' turn and alternates cleanly
+    const rawTurns = [
       ...history.slice(-8).map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.text }],
       })),
-      ...(message ? [{ role: 'user', parts: [{ text: message }] }] : []),
     ];
+    while (rawTurns.length > 0 && rawTurns[0].role === 'model') {
+      rawTurns.shift();
+    }
+    if (message && (rawTurns.length === 0 || rawTurns[rawTurns.length - 1].parts[0].text !== message)) {
+      rawTurns.push({ role: 'user', parts: [{ text: message }] });
+    }
+    if (rawTurns.length === 0) {
+      rawTurns.push({ role: 'user', parts: [{ text: 'Give me a quick status check.' }] });
+    }
 
-    const modelsToTry = ['gemini-flash-latest', 'gemini-2.5-flash-lite'];
+    const modelsToTry = [
+      'gemini-flash-lite-latest',
+      'gemini-flash-latest',
+      'gemma-4-26b-a4b-it',
+    ];
     let advice = null;
 
     for (const model of modelsToTry) {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents }),
-          signal: AbortSignal.timeout(12000),
+      try {
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: rawTurns,
+              generationConfig: {
+                maxOutputTokens: 250,
+              },
+            }),
+            signal: AbortSignal.timeout(45000),
+          }
+        );
+        if (response.ok) {
+          const data = await response.json();
+          advice = data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+          if (advice) break;
         }
-      );
-      if (response.ok) {
-        const data = await response.json();
-        advice = data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
-        if (advice) break;
+      } catch {
+        // Try next model
       }
     }
 
