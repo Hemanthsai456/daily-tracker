@@ -1,0 +1,351 @@
+import * as cheerio from 'cheerio';
+
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
+
+function extractUsername(urlOrHandle, patterns) {
+  const raw = (urlOrHandle || '').trim();
+  if (!raw) return '';
+  if (!raw.includes('/') && !raw.includes('.')) {
+    return raw.replace(/^@/, '');
+  }
+  for (const re of patterns) {
+    const match = raw.match(re);
+    if (match && match[1]) {
+      return match[1].replace(/\/+$/, '');
+    }
+  }
+  try {
+    const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+    const parts = u.pathname.split('/').filter(Boolean);
+    return parts[parts.length - 1] || '';
+  } catch {
+    return raw;
+  }
+}
+
+export async function inspectGitHub(profileUrl, token) {
+  const username = extractUsername(profileUrl, [/github\.com\/([^/?#]+)/i]);
+  if (!username) throw new Error('Could not extract GitHub username from URL');
+
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': USER_AGENT,
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const [userRes, eventsRes, reposRes] = await Promise.all([
+    fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, { headers }),
+    fetch(`https://api.github.com/users/${encodeURIComponent(username)}/events/public?per_page=30`, { headers }),
+    fetch(`https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=5`, { headers }),
+  ]);
+
+  if (!userRes.ok) {
+    throw new Error(`GitHub API returned ${userRes.status} for "${username}"`);
+  }
+
+  const user = await userRes.json();
+  const events = eventsRes.ok ? await eventsRes.json() : [];
+  const repos = reposRes.ok ? await reposRes.json() : [];
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  let commitsToday = 0;
+  let prsRecent = 0;
+
+  if (Array.isArray(events)) {
+    for (const ev of events) {
+      const evDate = (ev.created_at || '').slice(0, 10);
+      if (ev.type === 'PushEvent' && evDate === todayStr) {
+        commitsToday += ev.payload?.size || 1;
+      }
+      if (ev.type === 'PullRequestEvent') {
+        prsRecent += 1;
+      }
+    }
+  }
+
+  return {
+    platform: 'github',
+    username,
+    displayName: user.name || username,
+    avatarUrl: user.avatar_url,
+    profileUrl: user.html_url,
+    metrics: [
+      { label: 'Public Repos', value: user.public_repos ?? 0 },
+      { label: 'Followers', value: user.followers ?? 0 },
+      { label: 'Commits Today', value: commitsToday },
+      { label: 'Recent PR Events', value: prsRecent },
+    ],
+    recentActivity: Array.isArray(repos)
+      ? repos.map((r) => ({
+          title: r.name,
+          subtitle: `${r.language || 'Repo'} • ★ ${r.stargazers_count}`,
+          url: r.html_url,
+        }))
+      : [],
+    todaySignal: commitsToday > 0 ? commitsToday : 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectLeetCode(profileUrl) {
+  const username = extractUsername(profileUrl, [
+    /leetcode\.com\/u\/([^/?#]+)/i,
+    /leetcode\.com\/([^/?#]+)/i,
+  ]);
+  if (!username) throw new Error('Could not extract LeetCode username from URL');
+
+  const query = `
+    query getUserProfile($username: String!) {
+      matchedUser(username: $username) {
+        username
+        profile {
+          realName
+          userAvatar
+          ranking
+        }
+        submitStats: submitStatsGlobal {
+          acSubmissionNum {
+            difficulty
+            count
+          }
+        }
+        userCalendar {
+          streak
+          totalActiveDays
+          submissionCalendar
+        }
+      }
+      recentAcSubmissionList(username: $username, limit: 5) {
+        title
+        titleSlug
+        timestamp
+      }
+    }
+  `;
+
+  const res = await fetch('https://leetcode.com/graphql', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Referer: 'https://leetcode.com',
+      'User-Agent': USER_AGENT,
+    },
+    body: JSON.stringify({ query, variables: { username } }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`LeetCode GraphQL returned ${res.status}`);
+  }
+
+  const json = await res.json();
+  const user = json?.data?.matchedUser;
+  if (!user) {
+    throw new Error(`LeetCode user "${username}" not found`);
+  }
+
+  const acList = user.submitStats?.acSubmissionNum || [];
+  const getCount = (diff) => acList.find((x) => x.difficulty === diff)?.count ?? 0;
+
+  let solvedToday = 0;
+  const recent = json?.data?.recentAcSubmissionList || [];
+  const todayStartSec = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
+  for (const sub of recent) {
+    if (Number(sub.timestamp) >= todayStartSec) solvedToday += 1;
+  }
+
+  return {
+    platform: 'leetcode',
+    username: user.username,
+    displayName: user.profile?.realName || user.username,
+    avatarUrl: user.profile?.userAvatar,
+    profileUrl: `https://leetcode.com/u/${user.username}/`,
+    metrics: [
+      { label: 'Total Solved', value: getCount('All') },
+      { label: 'Easy / Med / Hard', value: `${getCount('Easy')} / ${getCount('Medium')} / ${getCount('Hard')}` },
+      { label: 'Streak', value: `${user.userCalendar?.streak ?? 0}d` },
+      { label: 'Global Rank', value: user.profile?.ranking ? `#${user.profile.ranking.toLocaleString()}` : 'N/A' },
+    ],
+    recentActivity: recent.map((r) => ({
+      title: r.title,
+      subtitle: new Date(Number(r.timestamp) * 1000).toLocaleDateString(),
+      url: `https://leetcode.com/problems/${r.titleSlug}/`,
+    })),
+    todaySignal: solvedToday,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectCodeChef(profileUrl) {
+  const username = extractUsername(profileUrl, [/codechef\.com\/users\/([^/?#]+)/i]);
+  if (!username) throw new Error('Could not extract CodeChef username from URL');
+
+  const res = await fetch(`https://www.codechef.com/users/${encodeURIComponent(username)}`, {
+    headers: { 'User-Agent': USER_AGENT },
+  });
+
+  if (!res.ok) {
+    throw new Error(`CodeChef returned ${res.status} for "${username}"`);
+  }
+
+  const html = await res.text();
+  const $ = cheerio.load(html);
+
+  const rating = $('.rating-number').first().text().trim() || 'Unrated';
+  const stars = $('.rating-star').first().text().trim() || '—';
+  const displayName = $('.h2-style').first().text().trim() || username;
+  const solvedText = $('h3:contains("Total Problems Solved")').text() || '';
+  const solvedMatch = solvedText.match(/(\d+)/);
+  const totalSolved = solvedMatch ? Number(solvedMatch[1]) : 'N/A';
+
+  const globalRank = $('.rating-ranks ul li').first().find('strong').text().trim() || 'N/A';
+
+  return {
+    platform: 'codechef',
+    username,
+    displayName,
+    avatarUrl: null,
+    profileUrl: `https://www.codechef.com/users/${username}`,
+    metrics: [
+      { label: 'Rating', value: rating },
+      { label: 'Stars', value: stars },
+      { label: 'Problems Solved', value: totalSolved },
+      { label: 'Global Rank', value: globalRank },
+    ],
+    recentActivity: [],
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectGfG(profileUrl) {
+  const username = extractUsername(profileUrl, [
+    /geeksforgeeks\.org\/user\/([^/?#]+)/i,
+    /auth\.geeksforgeeks\.org\/user\/([^/?#]+)/i,
+  ]);
+  if (!username) throw new Error('Could not extract GeeksforGeeks username from URL');
+
+  const url = `https://www.geeksforgeeks.org/user/${encodeURIComponent(username)}/`;
+  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+
+  if (!res.ok) {
+    throw new Error(`GeeksforGeeks returned ${res.status} for "${username}"`);
+  }
+
+  const html = await res.text();
+  const $ = cheerio.load(html);
+  const bodyText = $('body').text();
+
+  const scoreMatch = bodyText.match(/Coding Score\s*(\d+)/i);
+  const solvedMatch = bodyText.match(/Problem Solved\s*(\d+)/i) || bodyText.match(/Problems Solved\s*(\d+)/i);
+  const potdMatch = bodyText.match(/POTD\s*Streak\s*(\d+)/i) || bodyText.match(/Longest Streak\s*(\d+)/i);
+
+  return {
+    platform: 'gfg',
+    username,
+    displayName: username,
+    avatarUrl: null,
+    profileUrl: url,
+    metrics: [
+      { label: 'Coding Score', value: scoreMatch ? scoreMatch[1] : 'N/A' },
+      { label: 'Problems Solved', value: solvedMatch ? solvedMatch[1] : 'N/A' },
+      { label: 'POTD Streak', value: potdMatch ? `${potdMatch[1]}d` : 'N/A' },
+    ],
+    recentActivity: [],
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectHackerRank(profileUrl) {
+  const username = extractUsername(profileUrl, [
+    /hackerrank\.com\/profile\/([^/?#]+)/i,
+    /hackerrank\.com\/([^/?#]+)/i,
+  ]);
+  if (!username) throw new Error('Could not extract HackerRank username from URL');
+
+  const headers = { 'User-Agent': USER_AGENT, Accept: 'application/json' };
+  const [profRes, badgesRes] = await Promise.all([
+    fetch(`https://www.hackerrank.com/rest/contests/master/hackers/${encodeURIComponent(username)}/profile`, { headers }),
+    fetch(`https://www.hackerrank.com/rest/hackers/${encodeURIComponent(username)}/badges`, { headers }),
+  ]);
+
+  if (!profRes.ok) {
+    throw new Error(`HackerRank returned ${profRes.status} for "${username}"`);
+  }
+
+  const profJson = await profRes.json();
+  const badgesJson = badgesRes.ok ? await badgesRes.json() : { models: [] };
+  const model = profJson.model || {};
+  const badges = Array.isArray(badgesJson.models) ? badgesJson.models : [];
+
+  return {
+    platform: 'hackerrank',
+    username,
+    displayName: model.name || username,
+    avatarUrl: model.avatar || null,
+    profileUrl: `https://www.hackerrank.com/profile/${username}`,
+    metrics: [
+      { label: 'Badges Earned', value: badges.length },
+      { label: 'Country', value: model.country || 'N/A' },
+      {
+        label: 'Top Track',
+        value: badges[0] ? `${badges[0].badge_name} (${badges[0].stars}★)` : 'None yet',
+      },
+    ],
+    recentActivity: badges.slice(0, 5).map((b) => ({
+      title: `${b.badge_name} — ${b.stars}★`,
+      subtitle: `Solved: ${b.solved} | Points: ${b.current_points}`,
+      url: `https://www.hackerrank.com/profile/${username}`,
+    })),
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectGenericProfile(profileUrl, platform = 'custom') {
+  const raw = (profileUrl || '').trim();
+  if (!raw) throw new Error('Profile URL is empty');
+  const url = raw.startsWith('http') ? raw : `https://${raw}`;
+  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+  if (!res.ok) {
+    throw new Error(`Site returned ${res.status}`);
+  }
+  const html = await res.text();
+  const $ = cheerio.load(html);
+  const title = $('meta[property="og:title"]').attr('content') || $('title').text().trim() || url;
+  const desc = $('meta[property="og:description"]').attr('content') || $('meta[name="description"]').attr('content') || '';
+  const image = $('meta[property="og:image"]').attr('content') || null;
+
+  return {
+    platform,
+    username: title.slice(0, 40),
+    displayName: title.slice(0, 60),
+    avatarUrl: image,
+    profileUrl: url,
+    metrics: [
+      { label: 'Status', value: 'Connected' },
+      { label: 'Summary', value: desc ? `${desc.slice(0, 48)}...` : 'Profile Verified' },
+    ],
+    recentActivity: [],
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectProfile(platform, profileUrl, options = {}) {
+  switch (platform) {
+    case 'github':
+      return inspectGitHub(profileUrl, options.githubToken);
+    case 'leetcode':
+      return inspectLeetCode(profileUrl);
+    case 'codechef':
+      return inspectCodeChef(profileUrl);
+    case 'gfg':
+      return inspectGfG(profileUrl);
+    case 'hackerrank':
+      return inspectHackerRank(profileUrl);
+    default:
+      return inspectGenericProfile(profileUrl, platform);
+  }
+}

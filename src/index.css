@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #080910;
+    background-image:
+      radial-gradient(circle at 15% 15%, rgba(217, 70, 239, 0.08), transparent 35%),
+      radial-gradient(circle at 85% 20%, rgba(6, 182, 212, 0.08), transparent 35%),
+      linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+  }
+
+  h1, h2, h3, .font-anime {
+    font-family: 'Chakra Petch', sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', monospace;
+  }
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0a0c16;
+}
+::-webkit-scrollbar-thumb {
+  background: #272b45;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #d946ef;
+}
+
+@keyframes pulse-glow {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(217, 70, 239, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(6, 182, 212, 0.4);
+  }
+}
+
+.anime-panel {
+  background: linear-gradient(145deg, rgba(16, 19, 34, 0.92), rgba(10, 12, 22, 0.96));
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  backdrop-filter: blur(12px);
+}
+
+.anime-glow {
+  animation: pulse-glow 3.5s infinite ease-in-out;
+}
