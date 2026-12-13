@@ -4,12 +4,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getStore } from '@netlify/blobs';
 import { createDefaultState } from './defaultData.js';
 import { inspectProfile } from './scrapers.js';
 
 const IS_SERVERLESS = Boolean(
-  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
 
 if (!IS_SERVERLESS) {
@@ -156,28 +155,83 @@ function migrateDb(db) {
   return { db, changed };
 }
 
+const GIST_FILENAME = 'mai-tracker-db.json';
+const GIST_DESCRIPTION = 'mai-daily-tracker-db';
+let cachedGistId = process.env.GIST_DB_ID || null;
+
+async function findOrCreateGist(token) {
+  if (cachedGistId) return cachedGistId;
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    Authorization: `Bearer ${token}`,
+    'User-Agent': 'mai-daily-tracker',
+  };
+  const listRes = await fetch('https://api.github.com/gists?per_page=30', { headers });
+  if (listRes.ok) {
+    const gists = await listRes.json();
+    const found = Array.isArray(gists)
+      ? gists.find((g) => g.description === GIST_DESCRIPTION && g.files?.[GIST_FILENAME])
+      : null;
+    if (found) {
+      cachedGistId = found.id;
+      return cachedGistId;
+    }
+  }
+  const initial = createDefaultState();
+  initial.profile.hunterName = ADMIN_USERNAME;
+  const createRes = await fetch('https://api.github.com/gists', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      description: GIST_DESCRIPTION,
+      public: false,
+      files: { [GIST_FILENAME]: { content: JSON.stringify(initial, null, 2) } },
+    }),
+  });
+  if (!createRes.ok) throw new Error(`Gist create failed (${createRes.status})`);
+  const created = await createRes.json();
+  cachedGistId = created.id;
+  return cachedGistId;
+}
+
 async function readDb() {
   if (IS_SERVERLESS) {
-    try {
-      const store = getStore('mai-tracker');
-      const raw = await store.get('tracker-db', { type: 'json' });
-      if (raw) {
-        const { db, changed } = migrateDb(raw);
-        if (changed) await store.setJSON('tracker-db', db);
-        return db;
+    const token = process.env.GITHUB_TOKEN;
+    if (token) {
+      try {
+        const gistId = await findOrCreateGist(token);
+        const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'mai-daily-tracker',
+          },
+        });
+        if (res.ok) {
+          const gist = await res.json();
+          const content = gist.files?.[GIST_FILENAME]?.content;
+          if (content) {
+            const { db, changed } = migrateDb(JSON.parse(content));
+            if (changed) await writeDb(db);
+            return db;
+          }
+        }
+      } catch {
+        // Fall through to /tmp fallback
       }
-    } catch {
-      // Fall through to create initial state
     }
-    const initial = createDefaultState();
-    initial.profile.hunterName = ADMIN_USERNAME;
+    const tmpFile = '/tmp/tracker-db.json';
     try {
-      const store = getStore('mai-tracker');
-      await store.setJSON('tracker-db', initial);
+      const raw = await fs.readFile(tmpFile, 'utf-8');
+      const { db, changed } = migrateDb(JSON.parse(raw));
+      if (changed) await fs.writeFile(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+      return db;
     } catch {
-      // Ignore if blobs unavailable in local test
+      const initial = createDefaultState();
+      initial.profile.hunterName = ADMIN_USERNAME;
+      await fs.writeFile(tmpFile, JSON.stringify(initial, null, 2), 'utf-8').catch(() => {});
+      return initial;
     }
-    return initial;
   }
 
   await fs.mkdir(DATA_DIR, { recursive: true });
@@ -198,8 +252,23 @@ async function readDb() {
 
 async function writeDb(state) {
   if (IS_SERVERLESS) {
-    const store = getStore('mai-tracker');
-    await store.setJSON('tracker-db', state);
+    const token = process.env.GITHUB_TOKEN;
+    if (token) {
+      const gistId = await findOrCreateGist(token);
+      await fetch(`https://api.github.com/gists/${gistId}`, {
+        method: 'PATCH',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'mai-daily-tracker',
+        },
+        body: JSON.stringify({
+          files: { [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) } },
+        }),
+      });
+    }
+    await fs.writeFile('/tmp/tracker-db.json', JSON.stringify(state, null, 2), 'utf-8').catch(() => {});
     return;
   }
   await fs.mkdir(DATA_DIR, { recursive: true });
