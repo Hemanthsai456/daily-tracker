@@ -133,22 +133,28 @@ export default function RemindersView({ state, authToken, onUpdateProfile }) {
           </div>
         )}
 
-        <form onSubmit={sendMessage} className="mt-3 flex gap-2">
-          <input
-            type="text"
+        <form onSubmit={sendMessage} className="mt-3 flex items-end gap-2">
+          <textarea
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+              }
+            }}
             placeholder={
               mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP
-                ? 'Reply to Mai Sensei (explain or ask for a plan)...'
-                : 'Chat with Mai Sensei...'
+                ? 'Reply to Mai Sensei (Shift+Enter for new line)...'
+                : 'Chat with Mai Sensei (Shift+Enter for new line)...'
             }
-            className="flex-1 rounded-xl border border-slate-700/80 bg-[#0d1117] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+            className="max-h-32 min-h-[38px] flex-1 resize-y rounded-xl border border-slate-700/80 bg-[#0d1117] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
           />
           <button
             type="submit"
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+            className="flex h-[38px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" />
             <span>{loading ? '...' : 'Send'}</span>

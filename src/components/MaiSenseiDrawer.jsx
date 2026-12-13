@@ -416,19 +416,25 @@ export default function MaiSenseiDrawer({
 
                 <form
                   onSubmit={sendMessage}
-                  className="flex gap-2 border-t border-slate-800 p-3"
+                  className="flex items-end gap-2 border-t border-slate-800 p-3"
                 >
-                  <input
-                    type="text"
+                  <textarea
+                    rows={1}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder="Talk to Mai Sensei..."
-                    className="flex-1 rounded-xl border border-slate-700/80 bg-[#0d1117] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendMessage();
+                      }
+                    }}
+                    placeholder="Talk to Mai Sensei... (Shift+Enter for new line)"
+                    className="max-h-32 min-h-[38px] flex-1 resize-y rounded-xl border border-slate-700/80 bg-[#0d1117] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                   />
                   <button
                     type="submit"
                     disabled={loading}
-                    className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+                    className="flex h-[38px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
                   >
                     <Send className="h-3.5 w-3.5" />
                   </button>

@@ -220,19 +220,27 @@ export async function inspectCodeChef(profileUrl) {
 
 export async function inspectGfG(profileUrl) {
   const raw = (profileUrl || '').trim();
-  const isChallengeOrCourseUrl =
-    raw.includes('geeksforgeeks.org') && !/\/user\//i.test(raw);
-  if (isChallengeOrCourseUrl) {
-    return inspectGenericProfile(raw, 'gfg');
+  const isProfileUrl = /geeksforgeeks\.org\/(user|profile)\//i.test(raw) || (!raw.includes('/') && !raw.includes('.'));
+  if (!isProfileUrl) {
+    const info = await inspectGenericProfile(raw, 'gfg');
+    if (raw.includes('gfg-160')) {
+      info.metrics = [
+        { label: 'Challenge', value: 'GfG 160 Days DSA' },
+        { label: 'Target', value: '160 Days' },
+        { label: 'Status', value: 'Tracked' },
+      ];
+    }
+    return info;
   }
 
   const username = extractUsername(profileUrl, [
     /geeksforgeeks\.org\/user\/([^/?#]+)/i,
+    /geeksforgeeks\.org\/profile\/([^/?#]+)/i,
     /auth\.geeksforgeeks\.org\/user\/([^/?#]+)/i,
   ]);
   if (!username) throw new Error('Could not extract GeeksforGeeks username from URL');
 
-  const url = `https://www.geeksforgeeks.org/user/${encodeURIComponent(username)}/`;
+  const url = raw.startsWith('http') ? raw : `https://www.geeksforgeeks.org/user/${encodeURIComponent(username)}/`;
   const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
 
   if (!res.ok) {
