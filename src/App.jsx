@@ -47,6 +47,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [maiOpen, setMaiOpen] = useState(false);
   const [toast, setToast] = useState('');
+  const [persistenceWarning, setPersistenceWarning] = useState('');
 
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
@@ -73,6 +74,18 @@ export default function App() {
     setState(null);
   }
 
+  function hasUserData(data) {
+    if (!data || !Array.isArray(data.sections)) return false;
+    if ((data.profile?.xp || 0) > 0) return true;
+    if ((data.maiChat?.memory?.length || 0) > 0) return true;
+    if ((data.maiChat?.threads || []).some((t) => (t.messages?.length || 0) > 0)) return true;
+    return data.sections.some(
+      (s) =>
+        Boolean(s.profileUrl) ||
+        (s.items || []).some((it) => Object.keys(it.completedDates || {}).length > 0)
+    );
+  }
+
   // Load state from server (single source of truth across all devices)
   useEffect(() => {
     if (!authToken) return;
@@ -80,9 +93,12 @@ export default function App() {
 
     async function loadFromServer() {
       try {
-        const res = await fetch(apiUrl('/api/state'), {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
+        const [res, healthRes] = await Promise.all([
+          fetch(apiUrl('/api/state'), {
+            headers: { Authorization: `Bearer ${authToken}` },
+          }),
+          fetch(apiUrl('/api/health')).catch(() => null),
+        ]);
         if (res.status === 401) {
           handleLogout();
           return;
@@ -90,10 +106,32 @@ export default function App() {
         if (!res.ok) throw new Error('API unavailable');
         const raw = await res.json();
         const normalized = normalizeState(raw);
+
+        if (healthRes && healthRes.ok) {
+          const h = await healthRes.json();
+          if (h.isServerless && h.persistenceMode === 'ephemeral-tmp') {
+            setPersistenceWarning(
+              h.persistenceError ||
+                'Add GITHUB_TOKEN (with Gist Read/Write) in Vercel Environment Variables so data survives deployments.'
+            );
+          } else {
+            setPersistenceWarning('');
+          }
+        }
+
+        const cachedRaw = localStorage.getItem(LOCAL_CACHE_KEY);
+        const cached = cachedRaw ? normalizeState(JSON.parse(cachedRaw)) : null;
+
         if (!cancelled) {
-          dirtyRef.current = false;
-          setState(normalized);
-          localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(normalized));
+          // If server was wiped (fresh deploy without Gist) but this device has saved data, restore & sync up
+          if (!hasUserData(normalized) && cached && hasUserData(cached)) {
+            dirtyRef.current = true;
+            setState(cached);
+          } else {
+            dirtyRef.current = false;
+            setState(normalized);
+            localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(normalized));
+          }
         }
       } catch {
         if (!cancelled) {
@@ -645,6 +683,11 @@ export default function App() {
         </header>
 
         <div className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6">
+          {persistenceWarning && (
+            <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+              <strong>Storage Notice:</strong> {persistenceWarning}
+            </div>
+          )}
           {activeView === 'dashboard' && (
             <DashboardView
               state={state}

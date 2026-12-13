@@ -174,6 +174,8 @@ function migrateDb(db) {
 const GIST_FILENAME = 'mai-tracker-db.json';
 const GIST_DESCRIPTION = 'mai-daily-tracker-db';
 let cachedGistId = process.env.GIST_DB_ID || null;
+let lastPersistenceMode = IS_SERVERLESS ? 'ephemeral-tmp' : 'local-file';
+let lastPersistenceError = '';
 
 async function findOrCreateGist(token) {
   if (cachedGistId) return cachedGistId;
@@ -227,15 +229,22 @@ async function readDb() {
           const gist = await res.json();
           const content = gist.files?.[GIST_FILENAME]?.content;
           if (content) {
+            lastPersistenceMode = 'gist';
+            lastPersistenceError = '';
             const { db, changed } = migrateDb(JSON.parse(content));
             if (changed) await writeDb(db);
             return db;
           }
+        } else {
+          lastPersistenceError = `Gist read failed (${res.status})`;
         }
-      } catch {
-        // Fall through to /tmp fallback
+      } catch (err) {
+        lastPersistenceError = err.message;
       }
+    } else {
+      lastPersistenceError = 'GITHUB_TOKEN not set in Vercel environment variables';
     }
+    lastPersistenceMode = 'ephemeral-tmp';
     const tmpFile = '/tmp/tracker-db.json';
     try {
       const raw = await fs.readFile(tmpFile, 'utf-8');
@@ -250,6 +259,8 @@ async function readDb() {
     }
   }
 
+  lastPersistenceMode = 'local-file';
+  lastPersistenceError = '';
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
     const raw = await fs.readFile(DB_FILE, 'utf-8');
@@ -270,23 +281,40 @@ async function writeDb(state) {
   if (IS_SERVERLESS) {
     const token = process.env.GITHUB_TOKEN;
     if (token) {
-      const gistId = await findOrCreateGist(token);
-      await fetch(`https://api.github.com/gists/${gistId}`, {
-        method: 'PATCH',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          'User-Agent': 'mai-daily-tracker',
-        },
-        body: JSON.stringify({
-          files: { [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) } },
-        }),
-      });
+      try {
+        const gistId = await findOrCreateGist(token);
+        const res = await fetch(`https://api.github.com/gists/${gistId}`, {
+          method: 'PATCH',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'User-Agent': 'mai-daily-tracker',
+          },
+          body: JSON.stringify({
+            files: { [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) } },
+          }),
+        });
+        if (res.ok) {
+          lastPersistenceMode = 'gist';
+          lastPersistenceError = '';
+        } else {
+          lastPersistenceMode = 'ephemeral-tmp';
+          lastPersistenceError = `Gist write failed (${res.status})`;
+        }
+      } catch (err) {
+        lastPersistenceMode = 'ephemeral-tmp';
+        lastPersistenceError = err.message;
+      }
+    } else {
+      lastPersistenceMode = 'ephemeral-tmp';
+      lastPersistenceError = 'GITHUB_TOKEN not set in Vercel environment variables';
     }
     await fs.writeFile('/tmp/tracker-db.json', JSON.stringify(state, null, 2), 'utf-8').catch(() => {});
     return;
   }
+  lastPersistenceMode = 'local-file';
+  lastPersistenceError = '';
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.writeFile(DB_FILE, JSON.stringify(state, null, 2), 'utf-8');
 }
@@ -294,6 +322,9 @@ async function writeDb(state) {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
+    isServerless: IS_SERVERLESS,
+    persistenceMode: lastPersistenceMode,
+    persistenceError: lastPersistenceError,
     hasEnvGithubToken: Boolean(process.env.GITHUB_TOKEN),
     hasEnvGeminiKey: Boolean(process.env.GEMINI_API_KEY),
   });
