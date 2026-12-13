@@ -14,6 +14,7 @@ export function createDefaultState() {
       title: 'Unawakened',
       xp: 0,
       level: 1,
+      startDate: '2026-12-14',
       avatarStyle: 'cyber-samurai',
       reminderTime: '20:00',
       remindersEnabled: true,

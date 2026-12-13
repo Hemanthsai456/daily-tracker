@@ -268,12 +268,19 @@ export function getChecksForDate(sections = [], dateKey) {
   return total;
 }
 
-export function getLowCheckDaysStreak(sections = [], rules = DEFAULT_RULES) {
+export function getLowCheckDaysStreak(
+  sections = [],
+  rules = DEFAULT_RULES,
+  startDate = '2026-12-14'
+) {
   const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
   let lowDays = 0;
   const cursor = new Date();
   for (let i = 0; i < 14; i++) {
     const key = formatDateKey(cursor);
+    if (startDate && key < startDate) {
+      break;
+    }
     const count = getChecksForDate(sections, key);
     if (count <= minChecks) {
       lowDays += 1;
@@ -285,12 +292,16 @@ export function getLowCheckDaysStreak(sections = [], rules = DEFAULT_RULES) {
   return lowDays;
 }
 
-export function getMaiSenseiStatus(sections = [], rules = DEFAULT_RULES) {
+export function getMaiSenseiStatus(
+  sections = [],
+  rules = DEFAULT_RULES,
+  startDate = '2026-12-14'
+) {
   const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
   const strictDays = Number(rules?.strictAfterLowDays) || DEFAULT_RULES.strictAfterLowDays;
   const todayKey = getTodayKey();
   const todayChecks = getChecksForDate(sections, todayKey);
-  const lowDays = getLowCheckDaysStreak(sections, rules);
+  const lowDays = getLowCheckDaysStreak(sections, rules, startDate);
 
   if (todayChecks >= minChecks + 4) {
     return {

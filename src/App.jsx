@@ -16,6 +16,12 @@ import {
 } from './components/Modals';
 import { SectionIcon } from './components/IconPicker';
 import {
+  apiUrl,
+  clearStoredToken,
+  getStoredToken,
+  saveStoredToken,
+} from './utils/api';
+import {
   COLOR_THEMES,
   DEFAULT_RULES,
   FREQUENCY_OPTIONS,
@@ -27,10 +33,9 @@ import {
 } from './utils/trackerHelpers';
 
 const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
-const AUTH_TOKEN_KEY = 'mai_tracker_token_v1';
 
 export default function App() {
-  const [authToken, setAuthToken] = useState(() => localStorage.getItem(AUTH_TOKEN_KEY) || '');
+  const [authToken, setAuthToken] = useState(() => getStoredToken());
   const [state, setState] = useState(null);
   const [activeView, setActiveView] = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -58,12 +63,12 @@ export default function App() {
   }
 
   function handleLoginSuccess(token) {
-    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    saveStoredToken(token);
     setAuthToken(token);
   }
 
   function handleLogout() {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
+    clearStoredToken();
     setAuthToken('');
     setState(null);
   }
@@ -75,7 +80,7 @@ export default function App() {
 
     async function loadFromServer() {
       try {
-        const res = await fetch('/api/state', {
+        const res = await fetch(apiUrl('/api/state'), {
           headers: { Authorization: `Bearer ${authToken}` },
         });
         if (res.status === 401) {
@@ -115,7 +120,7 @@ export default function App() {
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(state));
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      fetch('/api/state', {
+      fetch(apiUrl('/api/state'), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -145,7 +150,7 @@ export default function App() {
       if (hhmm === state.profile.reminderTime && lastNotifiedDateRef.current !== today) {
         lastNotifiedDateRef.current = today;
         const rules = state.rules || DEFAULT_RULES;
-        const mai = getMaiSenseiStatus(state.sections, rules);
+        const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
         if (mai.todayChecks <= rules.minDailyChecks) {
           new Notification(`Mai Sensei (${mai.headline})`, {
             body: mai.message,
@@ -568,7 +573,7 @@ export default function App() {
 
   async function handleResetDefaults() {
     if (!window.confirm('Reset all sections and quests to default template?')) return;
-    const res = await fetch('/api/reset', {
+    const res = await fetch(apiUrl('/api/reset'), {
       method: 'POST',
       headers: { Authorization: `Bearer ${authToken}` },
     });

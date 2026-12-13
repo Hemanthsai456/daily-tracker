@@ -32,7 +32,7 @@ export default function DashboardView({
 
   const suggestions = buildSmartSuggestions(state.sections);
   const rules = state.rules || { minDailyChecks: 6, xpPerCheck: 4, xpBelowMin: 2, strictAfterLowDays: 5 };
-  const mai = getMaiSenseiStatus(state.sections, rules);
+  const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
 
   const bannerStyle =
     mai.mood === 'strict'

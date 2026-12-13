@@ -6,6 +6,7 @@ import {
   Link2,
   RefreshCw,
 } from 'lucide-react';
+import { apiUrl } from '../utils/api';
 
 const PLATFORM_PLACEHOLDERS = {
   leetcode: 'https://leetcode.com/u/your_username',
@@ -45,7 +46,7 @@ export default function ProfileSyncPanel({
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/inspect-profile', {
+      const res = await fetch(apiUrl('/api/inspect-profile'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

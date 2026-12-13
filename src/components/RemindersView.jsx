@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Bell, Clock, Send, Sparkles } from 'lucide-react';
+import { apiUrl } from '../utils/api';
 import {
   MIN_DAILY_CHECKS_FOR_XP,
   getMaiSenseiStatus,
@@ -7,7 +8,7 @@ import {
 } from '../utils/trackerHelpers';
 
 export default function RemindersView({ state, authToken, onUpdateProfile }) {
-  const mai = getMaiSenseiStatus(state.sections);
+  const mai = getMaiSenseiStatus(state.sections, state.rules, state.profile?.startDate);
   const rank = getRankInfo(state.profile?.xp || 0);
 
   const [messages, setMessages] = useState([
@@ -59,7 +60,7 @@ export default function RemindersView({ state, authToken, onUpdateProfile }) {
         })),
       }));
 
-      const res = await fetch('/api/mai-sensei', {
+      const res = await fetch(apiUrl('/api/mai-sensei'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

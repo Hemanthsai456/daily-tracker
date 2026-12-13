@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, Sparkles, X } from 'lucide-react';
+import { apiUrl } from '../utils/api';
 import {
   DEFAULT_RULES,
   calculateStreak,
@@ -15,7 +16,7 @@ export default function MaiSenseiDrawer({
   authToken,
 }) {
   const rules = state.rules || DEFAULT_RULES;
-  const mai = getMaiSenseiStatus(state.sections, rules);
+  const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
   const rank = getRankInfo(state.profile?.xp || 0);
 
   const [messages, setMessages] = useState([
@@ -80,7 +81,7 @@ export default function MaiSenseiDrawer({
 
     try {
       const fullContext = buildFullContext();
-      const res = await fetch('/api/mai-sensei', {
+      const res = await fetch(apiUrl('/api/mai-sensei'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

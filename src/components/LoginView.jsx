@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff, Lock, LogIn, Sparkles, User } from 'lucide-react';
+import { apiUrl } from '../utils/api';
 
 export default function LoginView({ onLoginSuccess }) {
   const [username, setUsername] = useState('');
@@ -13,7 +14,7 @@ export default function LoginView({ onLoginSuccess }) {
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/login', {
+      const res = await fetch(apiUrl('/api/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
