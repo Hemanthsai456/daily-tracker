@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,19 +14,147 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'tracker-db.json');
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'Hemanth';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Hemanth@Mai@Track';
+const AUTH_SECRET =
+  process.env.AUTH_SECRET ||
+  crypto.createHash('sha256').update(`${ADMIN_USERNAME}:${ADMIN_PASSWORD}:mai-tracker`).digest('hex');
+
 const app = express();
 const PORT = process.env.PORT || 4000;
 
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
+function signToken(username) {
+  const payload = Buffer.from(
+    JSON.stringify({ u: username, iat: Date.now() })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', AUTH_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto
+    .createHmac('sha256', AUTH_SECRET)
+    .update(payload)
+    .digest('base64url');
+  if (sig.length !== expected.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  const decoded = verifyToken(token);
+  if (!decoded || decoded.u !== ADMIN_USERNAME) {
+    return res.status(401).json({ error: 'Unauthorized. Please log in.' });
+  }
+  req.user = decoded;
+  next();
+}
+
 async function readDb() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   try {
     const raw = await fs.readFile(DB_FILE, 'utf-8');
-    return JSON.parse(raw);
+    const db = JSON.parse(raw);
+    // One-time migration: split combined LeetCode quests into separate quests
+    const lc = db.sections?.find((s) => s.id === 'sec-leetcode');
+    if (lc && Array.isArray(lc.items)) {
+      let changed = false;
+      const nextItems = [];
+      for (const it of lc.items) {
+        if (it.id === 'item-lc-dsa-quest' && it.title.includes('&')) {
+          changed = true;
+          nextItems.push(
+            { ...it, title: 'DSA Quest', subItems: [] },
+            {
+              id: 'item-lc-sysdesign-quest',
+              title: 'System Design Quest',
+              frequency: 'weekly',
+              target: 2,
+              unit: 'quests',
+              notes: 'Weekly system design quest',
+              completedDates: {},
+              streak: 0,
+              totalCompleted: 0,
+              subItems: [],
+              createdAt: it.createdAt || new Date().toISOString(),
+            }
+          );
+        } else if (it.id === 'item-lc-sql-quest' && it.title.includes('&')) {
+          changed = true;
+          nextItems.push(
+            { ...it, title: 'SQL Quest', subItems: [] },
+            {
+              id: 'item-lc-maths-quest',
+              title: 'Maths Quest',
+              frequency: 'two_per_week',
+              target: 2,
+              unit: 'quests',
+              notes: 'Two days a week target',
+              completedDates: {},
+              streak: 0,
+              totalCompleted: 0,
+              subItems: [],
+              createdAt: it.createdAt || new Date().toISOString(),
+            }
+          );
+        } else {
+          nextItems.push(it);
+        }
+      }
+      if (changed) {
+        lc.items = nextItems;
+      }
+      if (db.sections && !db.sections.some((s) => s.id === 'sec-exercise')) {
+        changed = true;
+        db.sections.push({
+          id: 'sec-exercise',
+          name: 'Exercise',
+          platform: 'custom',
+          icon: 'Flame',
+          color: 'orange',
+          profileUrl: '',
+          description: 'Physical fitness — 3 to 4 days per week',
+          syncedStats: null,
+          lastSyncedAt: null,
+          items: [
+            {
+              id: 'item-exercise-main',
+              title: 'Exercise',
+              frequency: 'custom_days',
+              target: 4,
+              unit: 'days',
+              notes: '3–4 days a week',
+              completedDates: {},
+              streak: 0,
+              totalCompleted: 0,
+              subItems: [],
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        });
+      }
+      if (changed) {
+        await fs.writeFile(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
+      }
+    }
+    return db;
   } catch {
     const initial = createDefaultState();
+    initial.profile.hunterName = ADMIN_USERNAME;
     await fs.writeFile(DB_FILE, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
@@ -44,7 +173,20 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-app.get('/api/state', async (_req, res) => {
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
+    const token = signToken(ADMIN_USERNAME);
+    return res.json({ ok: true, token, username: ADMIN_USERNAME });
+  }
+  return res.status(401).json({ ok: false, error: 'Invalid username or password' });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ ok: true, username: req.user.u });
+});
+
+app.get('/api/state', requireAuth, async (_req, res) => {
   try {
     const data = await readDb();
     res.json(data);
@@ -53,7 +195,7 @@ app.get('/api/state', async (_req, res) => {
   }
 });
 
-app.put('/api/state', async (req, res) => {
+app.put('/api/state', requireAuth, async (req, res) => {
   try {
     const nextState = req.body;
     if (!nextState || !Array.isArray(nextState.sections)) {
@@ -66,9 +208,10 @@ app.put('/api/state', async (req, res) => {
   }
 });
 
-app.post('/api/reset', async (_req, res) => {
+app.post('/api/reset', requireAuth, async (_req, res) => {
   try {
     const fresh = createDefaultState();
+    fresh.profile.hunterName = ADMIN_USERNAME;
     await writeDb(fresh);
     res.json(fresh);
   } catch (err) {
@@ -76,7 +219,7 @@ app.post('/api/reset', async (_req, res) => {
   }
 });
 
-app.post('/api/inspect-profile', async (req, res) => {
+app.post('/api/inspect-profile', requireAuth, async (req, res) => {
   const { platform, profileUrl, githubToken } = req.body || {};
   if (!profileUrl) {
     return res.status(400).json({ error: 'Profile URL is required' });
@@ -90,50 +233,102 @@ app.post('/api/inspect-profile', async (req, res) => {
   }
 });
 
-app.post('/api/ai-sensei', async (req, res) => {
-  const { summary, userApiKey } = req.body || {};
+function getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }) {
+  if (todayChecks >= 10) {
+    return `${todayChecks} checks today! You are operating at peak discipline, Hemanth. Keep this up and ${rankInfo.rank || 'F-Rank'} won't hold you for long.`;
+  }
+  if (todayChecks >= 8) {
+    return `Solid ${todayChecks} checks today! At 8–10 checks a day, you're right on pace to climb a full rank this month. What are you tackling next?`;
+  }
+  if (todayChecks >= 7) {
+    return `Nice job clearing ${todayChecks} checks today — XP is flowing and you're above the danger line. Push for 8+ if you have energy left.`;
+  }
+  if (lowDays >= 5) {
+    return `${lowDays} straight days of bare-minimum or slacking (${todayChecks} checks today). Seriously, Hemanth? You won't even leave ${rankInfo.rank || 'F-Rank'} at this rate. Stop stalling and knock out 2–3 quick checks right now.`;
+  }
+  return message
+    ? `I hear you, but you're still at ${todayChecks}/6 checks today. XP doesn't even unlock until 6 checks, and 7+ is the real standard. Pick one fast quest (DSA Vault, Exercise, or Core Subjects) and get moving.`
+    : `You're at ${todayChecks} checks today. Remember: minimum 6 checks to unlock XP, and 7+ to stay off my radar. What's your plan for the next 30 minutes?`;
+}
+
+app.post('/api/mai-sensei', requireAuth, async (req, res) => {
+  const {
+    message = '',
+    history = [],
+    todayChecks = 0,
+    lowDays = 0,
+    rankInfo = {},
+    summary = [],
+    userApiKey,
+  } = req.body || {};
   const apiKey = userApiKey || process.env.GEMINI_API_KEY;
+
+  const tone =
+    todayChecks >= 8
+      ? 'very appreciative and energized (he is on track to rank up this month!)'
+      : todayChecks >= 7
+      ? 'warm and encouraging (he cleared the 7+ check mark today)'
+      : lowDays >= 5
+      ? 'STRICT, BLUNT, AND RUDE — he has had <= 6 checks for 5+ days in a row. Call out his slacking directly, accept no weak excuses, and demand he log checks right now.'
+      : 'firm and inquisitive — he has <= 6 checks today, ask him what happened and push him to unlock XP (min 6) and hit 7+ checks.';
 
   if (!apiKey) {
     return res.json({
       ok: true,
       mode: 'local',
-      advice:
-        'Local Sensei Mode: Focus on your daily non-negotiables first (LeetCode DSA Vault, GeeksforGeeks 60-Day Challenge, GitHub Projects). Then pick one 2x/week quest like System Design or CodeChef SQL to keep momentum high!',
+      advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
     });
   }
 
   try {
-    const prompt = `You are "Kuro-Sensei", an encouraging anime RPG mentor for a software/AI engineer's personal daily & weekly quest tracker.
-Here is their current quest status:
-${JSON.stringify(summary, null, 2)}
+    const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study accountability mentor.
+Current stats:
+- Rank: ${rankInfo.rank || 'F-Rank'} (Level ${rankInfo.level || 1}, ${rankInfo.xpInLevel || 0}/${rankInfo.xpForLevel || 120} XP)
+- Today's check-ins: ${todayChecks} (Rule: <6 earns 0 XP, 6 unlocks XP, 7+ is good, 8-10/day ranks up 1 rank/month)
+- Consecutive days with <=6 checks: ${lowDays}
+- Required tone right now: ${tone}
+- Pending/Current quests: ${JSON.stringify(summary.slice(0, 8))}
 
-Give a concise, punchy, motivating 3-bullet action plan for today (max 120 words). Reference their actual quest names and any behind-target items. Use subtle anime RPG flavor (e.g., "Quest", "XP", "Rank") without being cringe.`;
+Keep replies concise (2-4 sentences). Respond directly to Hemanth's message if provided.`;
+
+    const contents = [
+      { role: 'user', parts: [{ text: systemPrompt }] },
+      ...history.slice(-6).map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.text }],
+      })),
+      ...(message ? [{ role: 'user', parts: [{ text: message }] }] : []),
+    ];
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-        }),
+        body: JSON.stringify({ contents }),
       }
     );
 
     if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Gemini API error (${response.status}): ${errText.slice(0, 140)}`);
+      return res.json({
+        ok: true,
+        mode: 'local-fallback',
+        advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
+      });
     }
 
     const data = await response.json();
     const advice =
       data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-      'Stay sharp, Hunter! Clear your daily quests first and keep your streak alive.';
+      getLocalMaiReply({ todayChecks, lowDays, rankInfo, message });
 
     res.json({ ok: true, mode: 'gemini', advice });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+  } catch {
+    res.json({
+      ok: true,
+      mode: 'local-fallback',
+      advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
+    });
   }
 });
 
@@ -151,6 +346,6 @@ try {
   // Dev mode uses Vite dev server
 }
 
-app.listen(PORT, () => {
-  console.log(`[KuroQuest API] Running on http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[Mai Tracker API] Running on http://0.0.0.0:${PORT}`);
 });

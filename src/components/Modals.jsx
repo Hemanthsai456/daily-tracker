@@ -18,7 +18,7 @@ export function AddSectionModal({ open, onClose, onAdd }) {
   const [name, setName] = useState('');
   const [platform, setPlatform] = useState('custom');
   const [icon, setIcon] = useState('Sword');
-  const [color, setColor] = useState('fuchsia');
+  const [color, setColor] = useState('sky');
   const [profileUrl, setProfileUrl] = useState('');
   const [description, setDescription] = useState('');
 
@@ -42,8 +42,8 @@ export function AddSectionModal({ open, onClose, onAdd }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="anime-panel w-full max-w-lg rounded-2xl p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+      <div className="clean-panel w-full max-w-lg rounded-2xl p-6">
         <div className="flex items-center justify-between">
           <h3 className="font-anime text-lg font-bold text-white">
             Add New Navbar Section
@@ -61,8 +61,8 @@ export function AddSectionModal({ open, onClose, onAdd }) {
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Codeforces, AtCoder, Cloud Labs,日语..."
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-fuchsia-500 focus:outline-none"
+              placeholder="e.g. Codeforces, AtCoder, Cloud Labs..."
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -72,7 +72,7 @@ export function AddSectionModal({ open, onClose, onAdd }) {
               <select
                 value={platform}
                 onChange={(e) => setPlatform(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
               >
                 {PLATFORM_TYPES.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -88,7 +88,7 @@ export function AddSectionModal({ open, onClose, onAdd }) {
                 value={profileUrl}
                 onChange={(e) => setProfileUrl(e.target.value)}
                 placeholder="https://..."
-                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
               />
             </div>
           </div>
@@ -103,8 +103,8 @@ export function AddSectionModal({ open, onClose, onAdd }) {
                   onClick={() => setIcon(key)}
                   className={`rounded-lg border p-2 transition ${
                     icon === key
-                      ? 'border-fuchsia-500 bg-fuchsia-500/20 text-white'
-                      : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                      ? 'border-sky-500 bg-sky-500/20 text-white'
+                      : 'border-slate-800 bg-[#0d1117] text-slate-400 hover:text-white'
                   }`}
                 >
                   <SectionIcon name={key} className="h-4 w-4" />
@@ -123,8 +123,8 @@ export function AddSectionModal({ open, onClose, onAdd }) {
                   onClick={() => setColor(c)}
                   className={`rounded-lg border px-2.5 py-1 text-[11px] capitalize ${
                     color === c
-                      ? `${COLOR_THEMES[c].badge} ring-1 ring-white/40`
-                      : 'border-slate-800 bg-slate-900 text-slate-400'
+                      ? `${COLOR_THEMES[c].badge} ring-1 ring-white/30`
+                      : 'border-slate-800 bg-[#0d1117] text-slate-400'
                   }`}
                 >
                   {c}
@@ -140,7 +140,7 @@ export function AddSectionModal({ open, onClose, onAdd }) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Short subtitle for this section"
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -154,7 +154,7 @@ export function AddSectionModal({ open, onClose, onAdd }) {
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-600 px-4 py-2 text-xs font-bold text-white"
+              className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-500"
             >
               Create Section
             </button>
@@ -209,11 +209,11 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="anime-panel w-full max-w-lg rounded-2xl p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+      <div className="clean-panel w-full max-w-lg rounded-2xl p-6">
         <div className="flex items-center justify-between">
           <h3 className="font-anime text-lg font-bold text-white">
-            Add Quest to {sectionName}
+            Add Thing to {sectionName}
           </h3>
           <button onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
@@ -228,8 +228,8 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Dynamic Programming, SQL Joins, Paper Reading..."
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-fuchsia-500 focus:outline-none"
+              placeholder="e.g. Dynamic Programming, SQL Joins..."
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -239,7 +239,7 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
               <select
                 value={frequency}
                 onChange={(e) => handleFreqChange(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-2.5 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
               >
                 {FREQUENCY_OPTIONS.map((f) => (
                   <option key={f.value} value={f.value}>
@@ -258,7 +258,7 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
                 max={100}
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
               />
             </div>
             <div>
@@ -268,7 +268,7 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 placeholder="problems / hrs"
-                className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
               />
             </div>
           </div>
@@ -282,7 +282,7 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
               value={subLines}
               onChange={(e) => setSubLines(e.target.value)}
               placeholder={"Sub-topic 1\nSub-topic 2"}
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -293,7 +293,7 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Any reminder or goal note..."
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-fuchsia-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
             />
           </div>
 
@@ -307,9 +307,9 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-600 px-4 py-2 text-xs font-bold text-white"
+              className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-500"
             >
-              Add Quest
+              Add Thing
             </button>
           </div>
         </form>
@@ -327,7 +327,7 @@ export function SettingsModal({
   onImportJson,
   onResetDefaults,
 }) {
-  const [hunterName, setHunterName] = useState(state.profile?.hunterName || 'Shadow Coder');
+  const [hunterName, setHunterName] = useState(state.profile?.hunterName || 'Hemanth');
   const [githubToken, setGithubToken] = useState(state.settings?.githubToken || '');
   const [geminiApiKey, setGeminiApiKey] = useState(state.settings?.geminiApiKey || '');
 
@@ -340,11 +340,11 @@ export function SettingsModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="anime-panel w-full max-w-lg rounded-2xl p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+      <div className="clean-panel w-full max-w-lg rounded-2xl p-6">
         <div className="flex items-center justify-between">
           <h3 className="font-anime text-lg font-bold text-white">
-            System Settings & Optional API Keys
+            Settings & Optional API Keys
           </h3>
           <button onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
@@ -353,38 +353,38 @@ export function SettingsModal({
 
         <form onSubmit={handleSave} className="mt-4 space-y-4">
           <div>
-            <label className="mb-1 block text-xs text-slate-300">Hunter Name</label>
+            <label className="mb-1 block text-xs text-slate-300">Display Name</label>
             <input
               type="text"
               value={hunterName}
               onChange={(e) => setHunterName(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-sm text-white"
             />
           </div>
 
           <div>
             <label className="mb-1 block text-xs text-slate-300">
-              GitHub Token (Optional — boosts API limit to 5000/hr)
+              GitHub Token (Optional — higher API rate limit)
             </label>
             <input
               type="password"
               value={githubToken}
               onChange={(e) => setGithubToken(e.target.value)}
               placeholder="ghp_... (or set GITHUB_TOKEN in .env)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white"
             />
           </div>
 
           <div>
             <label className="mb-1 block text-xs text-slate-300">
-              Gemini API Key (Optional — powers AI Sensei coaching)
+              Gemini API Key (Optional — for Mai Sensei tips)
             </label>
             <input
               type="password"
               value={geminiApiKey}
               onChange={(e) => setGeminiApiKey(e.target.value)}
               placeholder="AIza... (or set GEMINI_API_KEY in .env)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white"
             />
           </div>
 
@@ -392,12 +392,12 @@ export function SettingsModal({
             <button
               type="button"
               onClick={onExportJson}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
+              className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-slate-200 hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5" />
               Export Backup
             </button>
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800">
+            <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-slate-200 hover:bg-slate-800">
               <Upload className="h-3.5 w-3.5" />
               Import Backup
               <input
@@ -427,9 +427,9 @@ export function SettingsModal({
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-bold text-white hover:bg-fuchsia-500"
+              className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-500"
             >
-              Save Settings
+              Save
             </button>
           </div>
         </form>

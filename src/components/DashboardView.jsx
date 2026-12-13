@@ -1,16 +1,11 @@
-import {
-  CheckCircle2,
-  Flame,
-  Plus,
-  Sparkles,
-  Target,
-  Zap,
-} from 'lucide-react';
+import { CheckCircle2, Flame, MessageSquare, Plus, Sparkles, Target } from 'lucide-react';
 import {
   COLOR_THEMES,
+  MIN_DAILY_CHECKS_FOR_XP,
   buildSmartSuggestions,
   calculateStreak,
   getItemProgress,
+  getMaiSenseiStatus,
 } from '../utils/trackerHelpers';
 import { SectionIcon } from './IconPicker';
 
@@ -36,151 +31,142 @@ export default function DashboardView({
   );
 
   const suggestions = buildSmartSuggestions(state.sections);
+  const mai = getMaiSenseiStatus(state.sections);
+
+  const bannerStyle =
+    mai.mood === 'strict'
+      ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+      : mai.mood === 'warning'
+      ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+      : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200';
 
   return (
-    <div className="space-y-6">
-      {/* Hero Banner */}
-      <div className="anime-panel anime-glow relative overflow-hidden rounded-2xl p-6">
-        <div className="relative z-10 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/10 px-3 py-1 text-[11px] font-semibold text-fuchsia-300">
-              <Zap className="h-3.5 w-3.5" />
-              SYSTEM ONLINE // PERSONAL QUEST BOARD
-            </div>
-            <h2 className="mt-3 font-anime text-2xl font-bold text-white sm:text-3xl">
-              Welcome back, {state.profile?.hunterName || 'Shadow Coder'}
-            </h2>
-            <p className="mt-1 text-sm text-slate-300">
-              Lock in your daily non-negotiables, track 2x/week & weekly targets, and sync your live coding profiles.
-            </p>
-          </div>
-
+    <div className="space-y-5">
+      {/* Mai Sensei Accountability Strip */}
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${bannerStyle}`}>
+        <div>
+          <span className="font-anime font-bold uppercase tracking-wider">
+            Mai Sensei · {mai.headline}
+          </span>
+          <p className="mt-0.5 text-[11px] opacity-90">{mai.message}</p>
+        </div>
+        {mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP && (
           <button
             onClick={onOpenReminders}
-            className="flex shrink-0 items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-600 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-lg transition hover:from-fuchsia-500 hover:to-cyan-500"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-current/30 bg-black/20 px-3 py-1.5 text-[11px] font-semibold hover:bg-black/30"
           >
-            <Sparkles className="h-4 w-4" />
-            Ask AI Sensei
+            <MessageSquare className="h-3.5 w-3.5" />
+            Reply to Mai Sensei
           </button>
-        </div>
+        )}
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="anime-panel rounded-2xl p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Daily Quests</span>
+      {/* Compact Header & Inline Stats */}
+      <div className="clean-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
+        <div>
+          <h2 className="font-anime text-xl font-bold text-white">
+            Today’s Quest Board
+          </h2>
+          <p className="text-xs text-slate-400">
+            Click +1 to log progress or open any section on the left.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div className="flex items-center gap-1.5 text-slate-300">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            <span className="font-mono-num font-semibold text-white">
+              {dailyDone}/{dailyItems.length}
+            </span>
+            <span className="text-slate-400">Daily</span>
           </div>
-          <div className="mt-2 font-mono-num text-2xl font-bold text-white">
-            {dailyDone} / {dailyItems.length}
+          <div className="flex items-center gap-1.5 text-slate-300">
+            <Target className="h-4 w-4 text-sky-400" />
+            <span className="font-mono-num font-semibold text-white">
+              {weeklyDone}/{weeklyItems.length}
+            </span>
+            <span className="text-slate-400">Weekly</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Cleared today</div>
-        </div>
-
-        <div className="anime-panel rounded-2xl p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Weekly / 2x Quests</span>
-            <Target className="h-4 w-4 text-cyan-400" />
+          <div className="flex items-center gap-1.5 text-slate-300">
+            <Flame className="h-4 w-4 text-amber-400" />
+            <span className="font-mono-num font-semibold text-white">{bestStreak}d</span>
+            <span className="text-slate-400">Streak</span>
           </div>
-          <div className="mt-2 font-mono-num text-2xl font-bold text-white">
-            {weeklyDone} / {weeklyItems.length}
+          <div className="flex items-center gap-1.5 text-slate-300">
+            <Sparkles className="h-4 w-4 text-rose-400" />
+            <span className="font-mono-num font-semibold text-white">
+              {state.profile?.xp || 0}
+            </span>
+            <span className="text-slate-400">XP</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Targets hit this week</div>
-        </div>
-
-        <div className="anime-panel rounded-2xl p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Best Streak</span>
-            <Flame className="h-4 w-4 text-orange-400" />
-          </div>
-          <div className="mt-2 font-mono-num text-2xl font-bold text-white">
-            {bestStreak}d
-          </div>
-          <div className="mt-1 text-[11px] text-slate-400">Consecutive days</div>
-        </div>
-
-        <div className="anime-panel rounded-2xl p-4">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Total XP</span>
-            <Sparkles className="h-4 w-4 text-fuchsia-400" />
-          </div>
-          <div className="mt-2 font-mono-num text-2xl font-bold text-white">
-            {state.profile?.xp || 0}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-400">Earned from quests</div>
         </div>
       </div>
 
-      {/* Smart Suggestible Reminders + Today's Quick Check-In */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Suggested Next Actions */}
-        <div className="anime-panel rounded-2xl p-5">
+      {/* Main 2-Column Clean Layout (No excessive cards) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+        {/* Left: Due Today / Suggested Queue */}
+        <div className="clean-panel rounded-2xl p-4 lg:col-span-3">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-anime text-base font-bold text-white">
-              Smart Quest Suggestions
+            <h3 className="font-anime text-sm font-bold uppercase tracking-wider text-slate-200">
+              Up Next Today
             </h3>
-            <span className="rounded-md bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
-              AUTO-ADVISOR
+            <span className="font-mono-num text-[11px] text-slate-400">
+              {suggestions.length} pending
             </span>
           </div>
 
           {suggestions.length === 0 ? (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-200">
-              All daily and weekly targets are currently on track! Take on a bonus revision in DSA Studio or Kaggle.
+            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4 text-xs text-emerald-200">
+              All daily and weekly targets are cleared! Great consistency today.
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="divide-y divide-slate-800/80">
               {suggestions.map((sug) => (
                 <div
                   key={sug.itemId}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3"
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span
-                        className={`h-2 w-2 rounded-full ${
-                          sug.priority === 'high' ? 'bg-fuchsia-400' : 'bg-amber-400'
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          sug.priority === 'high' ? 'bg-rose-400' : 'bg-amber-400'
                         }`}
                       />
-                      <span className="truncate text-xs font-bold text-white">
+                      <span className="truncate text-sm font-medium text-white">
                         {sug.title}
                       </span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                      <button
+                        onClick={() => onSelectSection(sug.sectionId)}
+                        className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-sky-300"
+                      >
                         {sug.sectionName}
-                      </span>
+                      </button>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{sug.reason}</p>
+                    <p className="mt-0.5 pl-4 text-[11px] text-slate-400">{sug.reason}</p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      onClick={() => onIncrementItem(sug.sectionId, sug.itemId)}
-                      className="flex items-center gap-1 rounded-lg bg-fuchsia-600/90 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-fuchsia-500"
-                    >
-                      <Plus className="h-3 w-3" />
-                      Log
-                    </button>
-                    <button
-                      onClick={() => onSelectSection(sug.sectionId)}
-                      className="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
-                    >
-                      Open
-                    </button>
-                  </div>
+
+                  <button
+                    onClick={() => onIncrementItem(sug.sectionId, sug.itemId)}
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Log
+                  </button>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* Sections Overview */}
-        <div className="anime-panel rounded-2xl p-5">
-          <h3 className="mb-3 font-anime text-base font-bold text-white">
-            All Tracks Overview
+        {/* Right: Compact Track Progress List */}
+        <div className="clean-panel rounded-2xl p-4 lg:col-span-2">
+          <h3 className="mb-3 font-anime text-sm font-bold uppercase tracking-wider text-slate-200">
+            Track Progress
           </h3>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="space-y-2">
             {state.sections.map((sec) => {
-              const theme = COLOR_THEMES[sec.color] || COLOR_THEMES.fuchsia;
+              const theme = COLOR_THEMES[sec.color] || COLOR_THEMES.sky;
               const total = sec.items?.length || 0;
               const done = (sec.items || []).filter((it) => getItemProgress(it).isComplete).length;
               const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -189,24 +175,26 @@ export default function DashboardView({
                 <button
                   key={sec.id}
                   onClick={() => onSelectSection(sec.id)}
-                  className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-left transition hover:border-slate-600 hover:bg-slate-800/70"
+                  className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition hover:bg-slate-800/60"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className={`rounded-lg border p-1.5 ${theme.badge}`}>
-                        <SectionIcon name={sec.icon} className="h-3.5 w-3.5" />
+                  <span className={`rounded-md border p-1 ${theme.badge}`}>
+                    <SectionIcon name={sec.icon} className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="truncate font-medium text-slate-200">
+                        {sec.name}
                       </span>
-                      <span className="text-xs font-bold text-white">{sec.name}</span>
+                      <span className="font-mono-num text-[11px] text-slate-400">
+                        {done}/{total}
+                      </span>
                     </div>
-                    <span className="font-mono-num text-[11px] text-slate-400">
-                      {done}/{total}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full rounded-full bg-gradient-to-r ${theme.bar}`}
-                      style={{ width: `${pct}%` }}
-                    />
+                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-sky-400 transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
                 </button>
               );

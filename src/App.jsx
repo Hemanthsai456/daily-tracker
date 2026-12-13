@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Menu, Plus, Sparkles } from 'lucide-react';
+import LoginView from './components/LoginView';
 import Sidebar from './components/Sidebar';
 import DashboardView from './components/DashboardView';
+import CheckInView from './components/CheckInView';
 import QuestCard from './components/QuestCard';
 import ProfileSyncPanel from './components/ProfileSyncPanel';
 import RemindersView from './components/RemindersView';
@@ -15,15 +17,23 @@ import { SectionIcon } from './components/IconPicker';
 import {
   COLOR_THEMES,
   FREQUENCY_OPTIONS,
+  MIN_DAILY_CHECKS_FOR_XP,
+  XP_PER_CHECK,
+  getChecksForDate,
   getItemProgress,
+  getMaiSenseiStatus,
   getTodayKey,
+  normalizeState,
 } from './utils/trackerHelpers';
 
-const LOCAL_CACHE_KEY = 'kuroquest_state_v1';
+const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
+const AUTH_TOKEN_KEY = 'mai_tracker_token_v1';
 
 export default function App() {
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem(AUTH_TOKEN_KEY) || '');
   const [state, setState] = useState(null);
   const [activeView, setActiveView] = useState('dashboard');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [freqFilter, setFreqFilter] = useState('all');
 
@@ -34,46 +44,92 @@ export default function App() {
 
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
+  const dirtyRef = useRef(false);
+
+  function updateTrackerState(updater) {
+    dirtyRef.current = true;
+    setState(updater);
+  }
 
   function showToast(msg) {
     setToast(msg);
-    setTimeout(() => setToast(''), 3200);
+    setTimeout(() => setToast(''), 3000);
   }
 
-  // Load state from backend API
+  function handleLoginSuccess(token) {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    setAuthToken(token);
+  }
+
+  function handleLogout() {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    setAuthToken('');
+    setState(null);
+  }
+
+  // Load state from server (single source of truth across all devices)
   useEffect(() => {
-    async function load() {
+    if (!authToken) return;
+    let cancelled = false;
+
+    async function loadFromServer() {
       try {
-        const res = await fetch('/api/state');
+        const res = await fetch('/api/state', {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (res.status === 401) {
+          handleLogout();
+          return;
+        }
         if (!res.ok) throw new Error('API unavailable');
-        const data = await res.json();
-        setState(data);
-        localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(data));
+        const raw = await res.json();
+        const normalized = normalizeState(raw);
+        if (!cancelled) {
+          dirtyRef.current = false;
+          setState(normalized);
+          localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(normalized));
+        }
       } catch {
-        const cached = localStorage.getItem(LOCAL_CACHE_KEY);
-        if (cached) {
-          setState(JSON.parse(cached));
+        if (!cancelled) {
+          const cached = localStorage.getItem(LOCAL_CACHE_KEY);
+          if (cached) setState(normalizeState(JSON.parse(cached)));
         }
       }
     }
-    load();
-  }, []);
 
-  // Persist state changes
+    loadFromServer();
+    const onFocus = () => {
+      if (!dirtyRef.current) loadFromServer();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [authToken]);
+
+  // Persist state changes only when user modifies data
   useEffect(() => {
-    if (!state) return;
+    if (!state || !authToken || !dirtyRef.current) return;
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(state));
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       fetch('/api/state', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify(state),
-      }).catch(() => {});
-    }, 300);
-  }, [state]);
+      })
+        .then(() => {
+          dirtyRef.current = false;
+        })
+        .catch(() => {});
+    }, 250);
+  }, [state, authToken]);
 
-  // Reminder ticker (checks every 30s)
+  // Reminder ticker
   useEffect(() => {
     const id = setInterval(() => {
       if (!state?.profile?.remindersEnabled) return;
@@ -87,13 +143,10 @@ export default function App() {
 
       if (hhmm === state.profile.reminderTime && lastNotifiedDateRef.current !== today) {
         lastNotifiedDateRef.current = today;
-        const pendingDaily = state.sections
-          .flatMap((s) => s.items || [])
-          .filter((it) => it.frequency === 'daily' && !getItemProgress(it).isComplete).length;
-
-        if (pendingDaily > 0) {
-          new Notification('KuroQuest Daily Reminder', {
-            body: `Hunter, you still have ${pendingDaily} daily quest(s) left today!`,
+        const mai = getMaiSenseiStatus(state.sections);
+        if (mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP) {
+          new Notification(`Mai Sensei (${mai.headline})`, {
+            body: mai.message,
           });
         }
       }
@@ -101,12 +154,16 @@ export default function App() {
     return () => clearInterval(id);
   }, [state]);
 
+  if (!authToken) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+  }
+
   if (!state) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#080910] text-slate-300">
-        <div className="flex items-center gap-3 font-anime text-lg">
-          <Sparkles className="h-5 w-5 animate-spin text-fuchsia-400" />
-          Initializing KuroQuest System...
+      <div className="flex min-h-screen items-center justify-center bg-[#0d1117] text-slate-300">
+        <div className="flex items-center gap-3 font-anime text-base">
+          <Sparkles className="h-5 w-5 animate-spin text-sky-400" />
+          Loading Mai Tracker...
         </div>
       </div>
     );
@@ -116,18 +173,25 @@ export default function App() {
 
   function fireConfetti() {
     confetti({
-      particleCount: 55,
-      spread: 65,
-      origin: { y: 0.7 },
-      colors: ['#d946ef', '#06b6d4', '#f59e0b', '#10b981'],
+      particleCount: 45,
+      spread: 60,
+      origin: { y: 0.72 },
+      colors: ['#38bdf8', '#fb7185', '#f59e0b', '#34d399'],
     });
+  }
+
+  function calcDailyXp(checkCount) {
+    return checkCount >= MIN_DAILY_CHECKS_FOR_XP ? checkCount * XP_PER_CHECK : 0;
   }
 
   function handleIncrementItem(sectionId, itemId) {
     const today = getTodayKey();
     let justCompleted = false;
+    let xpDelta = 0;
+    let afterChecks = 0;
 
-    setState((prev) => {
+    updateTrackerState((prev) => {
+      const beforeChecks = getChecksForDate(prev.sections, today);
       const nextSections = prev.sections.map((sec) => {
         if (sec.id !== sectionId) return sec;
         return {
@@ -147,29 +211,32 @@ export default function App() {
         };
       });
 
+      afterChecks = getChecksForDate(nextSections, today);
+      xpDelta = calcDailyXp(afterChecks) - calcDailyXp(beforeChecks);
+
       return {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: (prev.profile?.xp || 0) + 25,
+          xp: Math.max(0, (prev.profile?.xp || 0) + xpDelta),
         },
         sections: nextSections,
       };
     });
 
-    if (justCompleted) {
-      fireConfetti();
-      showToast('Quest Target Cleared! +25 XP');
+    if (justCompleted) fireConfetti();
+    if (xpDelta > 0) {
+      showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
     } else {
-      showToast('+1 Logged (+25 XP)');
+      showToast(`Logged (${afterChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks to unlock XP)`);
     }
   }
 
   function handleDecrementItem(sectionId, itemId) {
     const today = getTodayKey();
-    setState((prev) => ({
-      ...prev,
-      sections: prev.sections.map((sec) => {
+    updateTrackerState((prev) => {
+      const beforeChecks = getChecksForDate(prev.sections, today);
+      const nextSections = prev.sections.map((sec) => {
         if (sec.id !== sectionId) return sec;
         return {
           ...sec,
@@ -183,12 +250,66 @@ export default function App() {
             };
           }),
         };
-      }),
-    }));
+      });
+      const afterChecks = getChecksForDate(nextSections, today);
+      const xpDelta = calcDailyXp(afterChecks) - calcDailyXp(beforeChecks);
+      return {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          xp: Math.max(0, (prev.profile?.xp || 0) + xpDelta),
+        },
+        sections: nextSections,
+      };
+    });
+  }
+
+  function handleToggleDate(sectionId, itemId, dateKey) {
+    let xpDelta = 0;
+    let afterChecks = 0;
+    const isToday = dateKey === getTodayKey();
+
+    updateTrackerState((prev) => {
+      const beforeChecks = getChecksForDate(prev.sections, dateKey);
+      const nextSections = prev.sections.map((sec) => {
+        if (sec.id !== sectionId) return sec;
+        return {
+          ...sec,
+          items: sec.items.map((it) => {
+            if (it.id !== itemId) return it;
+            const current = it.completedDates?.[dateKey] || 0;
+            return {
+              ...it,
+              completedDates: {
+                ...it.completedDates,
+                [dateKey]: current > 0 ? 0 : 1,
+              },
+            };
+          }),
+        };
+      });
+      afterChecks = getChecksForDate(nextSections, dateKey);
+      xpDelta = calcDailyXp(afterChecks) - calcDailyXp(beforeChecks);
+      return {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          xp: Math.max(0, (prev.profile?.xp || 0) + xpDelta),
+        },
+        sections: nextSections,
+      };
+    });
+
+    if (isToday) {
+      if (xpDelta > 0) showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
+      else if (xpDelta === 0 && afterChecks < MIN_DAILY_CHECKS_FOR_XP) {
+        showToast(`${afterChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks today to unlock XP`);
+      }
+    }
   }
 
   function handleUpdateItem(sectionId, itemId, patch) {
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id !== sectionId
@@ -199,11 +320,11 @@ export default function App() {
             }
       ),
     }));
-    showToast('Quest updated');
+    showToast('Updated');
   }
 
   function handleDeleteItem(sectionId, itemId) {
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id !== sectionId
@@ -214,12 +335,12 @@ export default function App() {
             }
       ),
     }));
-    showToast('Quest removed');
+    showToast('Removed');
   }
 
   function handleToggleSubItem(sectionId, itemId, subId) {
     let awarded = false;
-    setState((prev) => {
+    updateTrackerState((prev) => {
       const sections = prev.sections.map((sec) => {
         if (sec.id !== sectionId) return sec;
         return {
@@ -249,7 +370,7 @@ export default function App() {
   }
 
   function handleAddSubItem(sectionId, itemId, title) {
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id !== sectionId
@@ -273,7 +394,7 @@ export default function App() {
   }
 
   function handleDeleteSubItem(sectionId, itemId, subId) {
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id !== sectionId
@@ -306,20 +427,20 @@ export default function App() {
       lastSyncedAt: null,
       items: [],
     };
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: [...prev.sections, newSec],
     }));
     setActiveView(newSec.id);
-    showToast(`Added "${newSec.name}" to navbar`);
+    showToast(`Added "${newSec.name}"`);
   }
 
   function handleDeleteSection(sectionId) {
     const target = state.sections.find((s) => s.id === sectionId);
     if (!target) return;
-    if (!window.confirm(`Remove "${target.name}" section and all its quests?`)) return;
+    if (!window.confirm(`Remove "${target.name}" section?`)) return;
 
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.filter((s) => s.id !== sectionId),
     }));
@@ -340,7 +461,7 @@ export default function App() {
       subItems: payload.subItems || [],
       createdAt: new Date().toISOString(),
     };
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id !== activeSection.id
@@ -348,11 +469,11 @@ export default function App() {
           : { ...sec, items: [...(sec.items || []), newItem] }
       ),
     }));
-    showToast(`Added quest "${newItem.title}"`);
+    showToast(`Added "${newItem.title}"`);
   }
 
   function handleSaveProfileUrl(sectionId, url) {
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id !== sectionId ? sec : { ...sec, profileUrl: url }
@@ -362,13 +483,11 @@ export default function App() {
 
   function handleSyncComplete(sectionId, stats) {
     const today = getTodayKey();
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) => {
         if (sec.id !== sectionId) return sec;
         let updatedItems = sec.items;
-        // If live platform reports activity today (e.g. LeetCode solved today or GitHub commits today),
-        // auto-update the first daily quest if its count is lower than todaySignal
         if (stats.todaySignal > 0 && Array.isArray(sec.items)) {
           let applied = false;
           updatedItems = sec.items.map((it) => {
@@ -395,15 +514,15 @@ export default function App() {
     }));
     showToast(
       stats.todaySignal > 0
-        ? `Profile synced! Auto-logged ${stats.todaySignal} today.`
+        ? `Synced! Auto-logged ${stats.todaySignal} today.`
         : 'Profile stats synced!'
     );
   }
 
   function handleSaveSettings({ hunterName, githubToken, geminiApiKey }) {
-    setState((prev) => ({
+    updateTrackerState((prev) => ({
       ...prev,
-      profile: { ...prev.profile, hunterName: hunterName || 'Shadow Coder' },
+      profile: { ...prev.profile, hunterName: hunterName || 'Hemanth' },
       settings: { ...prev.settings, githubToken, geminiApiKey },
     }));
     showToast('Settings saved');
@@ -416,7 +535,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `kuroquest-backup-${getTodayKey()}.json`;
+    a.download = `mai-tracker-backup-${getTodayKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -440,7 +559,10 @@ export default function App() {
 
   async function handleResetDefaults() {
     if (!window.confirm('Reset all sections and quests to default template?')) return;
-    const res = await fetch('/api/reset', { method: 'POST' });
+    const res = await fetch('/api/reset', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
     const fresh = await res.json();
     setState(fresh);
     setActiveView('dashboard');
@@ -466,31 +588,49 @@ export default function App() {
         onOpenAddSection={() => setAddSectionOpen(true)}
         onDeleteSection={handleDeleteSection}
         onOpenSettings={() => setSettingsOpen(true)}
+        onLogout={handleLogout}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile Top Bar */}
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-800/80 bg-[#080910]/90 px-4 py-3 backdrop-blur-md lg:hidden">
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-slate-800/80 bg-[#0d1117]/95 px-3 py-2.5 backdrop-blur-md lg:hidden">
           <button
             onClick={() => setMobileOpen(true)}
+            aria-label="Open menu"
             className="rounded-lg border border-slate-800 p-2 text-slate-300"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span className="font-anime text-base font-bold text-white">
-            KURO<span className="text-fuchsia-400">QUEST</span>
-          </span>
+          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-[#141923] p-0.5 text-xs">
+            <button
+              onClick={() => setActiveView('dashboard')}
+              className={`rounded-lg px-2.5 py-1 font-medium ${
+                activeView === 'dashboard' ? 'bg-sky-600 text-white' : 'text-slate-400'
+              }`}
+            >
+              Board
+            </button>
+            <button
+              onClick={() => setActiveView('checkin')}
+              className={`rounded-lg px-2.5 py-1 font-medium ${
+                activeView === 'checkin' ? 'bg-sky-600 text-white' : 'text-slate-400'
+              }`}
+            >
+              Monthly
+            </button>
+          </div>
           <button
             onClick={() => setAddSectionOpen(true)}
-            className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1.5 text-xs font-semibold text-fuchsia-300"
+            className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-sky-300"
           >
-            + Section
+            + Add
           </button>
         </header>
 
-        <div className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
+        <div className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6">
           {activeView === 'dashboard' && (
             <DashboardView
               state={state}
@@ -500,66 +640,77 @@ export default function App() {
             />
           )}
 
+          {activeView === 'checkin' && (
+            <CheckInView
+              state={state}
+              onIncrementItem={handleIncrementItem}
+              onDecrementItem={handleDecrementItem}
+              onToggleDate={handleToggleDate}
+              onToggleSubItem={handleToggleSubItem}
+              onSelectSection={(id) => setActiveView(id)}
+            />
+          )}
+
           {activeView === 'reminders' && (
             <RemindersView
               state={state}
+              authToken={authToken}
               onUpdateProfile={(patch) =>
-                setState((prev) => ({
+                updateTrackerState((prev) => ({
                   ...prev,
                   profile: { ...prev.profile, ...patch },
                 }))
               }
-              onOpenSettings={() => setSettingsOpen(true)}
             />
           )}
 
           {activeSection && (
-            <div className="space-y-6">
-              {/* Section Header */}
-              <div className="anime-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
-                <div className="flex items-center gap-3.5">
+            <div className="space-y-4">
+              {/* Compact Section Header */}
+              <div className="clean-panel flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
+                <div className="flex items-center gap-3">
                   <div
-                    className={`flex h-12 w-12 items-center justify-center rounded-xl border ${
-                      (COLOR_THEMES[activeSection.color] || COLOR_THEMES.fuchsia).badge
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl border ${
+                      (COLOR_THEMES[activeSection.color] || COLOR_THEMES.sky).badge
                     }`}
                   >
-                    <SectionIcon name={activeSection.icon} className="h-6 w-6" />
+                    <SectionIcon name={activeSection.icon} className="h-5 w-5" />
                   </div>
                   <div>
-                    <h2 className="font-anime text-2xl font-bold text-white">
+                    <h2 className="font-anime text-xl font-bold text-white">
                       {activeSection.name}
                     </h2>
                     <p className="text-xs text-slate-400">
-                      {activeSection.description || 'Manage quests, sub-quests & targets'}
+                      {activeSection.description || 'Manage things, sub-things & targets'}
                     </p>
                   </div>
                 </div>
 
                 <button
                   onClick={() => setAddQuestOpen(true)}
-                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-600 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow hover:from-fuchsia-500 hover:to-cyan-500"
+                  className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-500"
                 >
                   <Plus className="h-4 w-4" />
-                  Add Thing / Quest
+                  Add Thing
                 </button>
               </div>
 
-              {/* Live Profile Inspector */}
               <ProfileSyncPanel
                 section={activeSection}
+                authToken={authToken}
                 githubToken={state.settings?.githubToken}
                 onSaveProfileUrl={handleSaveProfileUrl}
                 onSyncComplete={handleSyncComplete}
               />
 
-              {/* Schedule Filter Pills */}
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Schedule Filter */}
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   onClick={() => setFreqFilter('all')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
                     freqFilter === 'all'
-                      ? 'bg-fuchsia-600 text-white'
-                      : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-white'
+                      ? 'bg-sky-600 text-white'
+                      : 'border border-slate-800 bg-[#141923] text-slate-400 hover:text-white'
                   }`}
                 >
                   All ({activeSection.items?.length || 0})
@@ -568,10 +719,10 @@ export default function App() {
                   <button
                     key={f.value}
                     onClick={() => setFreqFilter(f.value)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
                       freqFilter === f.value
-                        ? 'bg-cyan-600 text-white'
-                        : 'border border-slate-800 bg-slate-900/60 text-slate-400 hover:text-white'
+                        ? 'bg-sky-600 text-white'
+                        : 'border border-slate-800 bg-[#141923] text-slate-400 hover:text-white'
                     }`}
                   >
                     {f.label}
@@ -579,16 +730,15 @@ export default function App() {
                 ))}
               </div>
 
-              {/* Quest Cards */}
+              {/* Clean Single-Column Quest List */}
               {filteredItems.length === 0 ? (
-                <div className="anime-panel rounded-2xl p-8 text-center">
+                <div className="clean-panel rounded-2xl p-8 text-center">
                   <p className="text-sm text-slate-400">
-                    No quests in this filter yet. Click{' '}
-                    <strong className="text-fuchsia-300">Add Thing / Quest</strong> to create one!
+                    No items here yet. Click <strong className="text-sky-400">Add Thing</strong> to create one.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <div className="space-y-3">
                   {filteredItems.map((item) => (
                     <QuestCard
                       key={item.id}
@@ -618,7 +768,6 @@ export default function App() {
         </div>
       </main>
 
-      {/* Modals */}
       <AddSectionModal
         open={addSectionOpen}
         onClose={() => setAddSectionOpen(false)}
@@ -642,9 +791,8 @@ export default function App() {
         onResetDefaults={handleResetDefaults}
       />
 
-      {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-fuchsia-500/40 bg-[#121528]/95 px-4 py-2.5 font-anime text-xs font-bold text-white shadow-xl shadow-fuchsia-500/15">
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-slate-700 bg-[#141923] px-4 py-2 font-anime text-xs font-bold text-sky-300 shadow-lg">
           {toast}
         </div>
       )}

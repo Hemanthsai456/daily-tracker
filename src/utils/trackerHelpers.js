@@ -39,6 +39,20 @@ export function getLast7Days() {
   return keys;
 }
 
+export function getMonthDays(year, monthIndex) {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const days = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const date = new Date(year, monthIndex, d);
+    days.push({
+      key: formatDateKey(date),
+      dayNum: String(d).padStart(2, '0'),
+      weekday: date.toLocaleDateString('en-US', { weekday: 'short' }),
+    });
+  }
+  return days;
+}
+
 export const FREQUENCY_OPTIONS = [
   { value: 'daily', label: 'Daily', badge: 'DAILY', defaultTarget: 1 },
   { value: 'two_per_week', label: '2 Days / Week', badge: '2x / WK', defaultTarget: 2 },
@@ -99,36 +113,221 @@ export function calculateStreak(completedDates = {}) {
   return streak;
 }
 
-export function getRankInfo(xp = 0) {
-  const level = Math.floor(xp / 100) + 1;
-  const xpInLevel = xp % 100;
-  let rank = 'E-Rank';
-  let title = 'Novice Hunter';
-  let color = 'text-slate-300 border-slate-500/40 bg-slate-500/10';
+export function normalizeState(data) {
+  if (!data || !Array.isArray(data.sections)) return data;
+  const sections = data.sections.map((sec) => {
+    if (sec.id === 'sec-leetcode' && Array.isArray(sec.items)) {
+      const nextItems = [];
+      for (const it of sec.items) {
+        if (it.id === 'item-lc-dsa-quest' && it.title.includes('&')) {
+          nextItems.push(
+            { ...it, title: 'DSA Quest', subItems: [] },
+            {
+              id: 'item-lc-sysdesign-quest',
+              title: 'System Design Quest',
+              frequency: 'weekly',
+              target: 2,
+              unit: 'quests',
+              notes: 'Weekly system design quest',
+              completedDates: {},
+              streak: 0,
+              totalCompleted: 0,
+              subItems: [],
+              createdAt: it.createdAt || new Date().toISOString(),
+            }
+          );
+        } else if (it.id === 'item-lc-sql-quest' && it.title.includes('&')) {
+          nextItems.push(
+            { ...it, title: 'SQL Quest', subItems: [] },
+            {
+              id: 'item-lc-maths-quest',
+              title: 'Maths Quest',
+              frequency: 'two_per_week',
+              target: 2,
+              unit: 'quests',
+              notes: 'Two days a week target',
+              completedDates: {},
+              streak: 0,
+              totalCompleted: 0,
+              subItems: [],
+              createdAt: it.createdAt || new Date().toISOString(),
+            }
+          );
+        } else {
+          nextItems.push(it);
+        }
+      }
+      return { ...sec, items: nextItems };
+    }
+    return sec;
+  });
 
-  if (level >= 40) {
-    rank = 'S-Rank';
-    title = 'Shadow Monarch';
-    color = 'text-fuchsia-300 border-fuchsia-500/50 bg-fuchsia-500/15';
-  } else if (level >= 25) {
-    rank = 'A-Rank';
-    title = 'System Ace';
-    color = 'text-amber-300 border-amber-500/50 bg-amber-500/15';
-  } else if (level >= 15) {
-    rank = 'B-Rank';
-    title = 'Cyber Vanguard';
-    color = 'text-cyan-300 border-cyan-500/50 bg-cyan-500/15';
-  } else if (level >= 10) {
-    rank = 'C-Rank';
-    title = 'Code Striker';
-    color = 'text-emerald-300 border-emerald-500/50 bg-emerald-500/15';
-  } else if (level >= 5) {
-    rank = 'D-Rank';
-    title = 'Rising Apprentice';
-    color = 'text-sky-300 border-sky-500/50 bg-sky-500/15';
+  if (!sections.some((s) => s.id === 'sec-exercise')) {
+    sections.push({
+      id: 'sec-exercise',
+      name: 'Exercise',
+      platform: 'custom',
+      icon: 'Flame',
+      color: 'orange',
+      profileUrl: '',
+      description: 'Physical fitness — 3 to 4 days per week',
+      syncedStats: null,
+      lastSyncedAt: null,
+      items: [
+        {
+          id: 'item-exercise-main',
+          title: 'Exercise',
+          frequency: 'custom_days',
+          target: 4,
+          unit: 'days',
+          notes: '3–4 days a week',
+          completedDates: {},
+          streak: 0,
+          totalCompleted: 0,
+          subItems: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
   }
 
-  return { level, xpInLevel, rank, title, color };
+  return { ...data, sections };
+}
+
+export const MIN_DAILY_CHECKS_FOR_XP = 6;
+export const XP_PER_CHECK = 4;
+
+export const RANK_TIERS = [
+  { rank: 'F-Rank', title: 'Unawakened', levels: 10, xpPerLevel: 120, color: 'text-slate-300 border-slate-600/50 bg-slate-600/15' },
+  { rank: 'E-Rank', title: 'Novice Hunter', levels: 12, xpPerLevel: 150, color: 'text-sky-300 border-sky-500/40 bg-sky-500/15' },
+  { rank: 'D-Rank', title: 'Apprentice', levels: 15, xpPerLevel: 190, color: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/15' },
+  { rank: 'C-Rank', title: 'Code Striker', levels: 18, xpPerLevel: 235, color: 'text-amber-300 border-amber-500/40 bg-amber-500/15' },
+  { rank: 'B-Rank', title: 'Vanguard', levels: 22, xpPerLevel: 285, color: 'text-orange-300 border-orange-500/40 bg-orange-500/15' },
+  { rank: 'A-Rank', title: 'System Ace', levels: 26, xpPerLevel: 340, color: 'text-rose-300 border-rose-500/40 bg-rose-500/15' },
+  { rank: 'S-Rank', title: 'Shadow Monarch', levels: 30, xpPerLevel: 400, color: 'text-cyan-300 border-cyan-400/50 bg-cyan-500/15' },
+];
+
+export function getRankInfo(totalXp = 0) {
+  let remaining = Math.max(0, totalXp);
+  let globalLevel = 1;
+
+  for (let i = 0; i < RANK_TIERS.length; i++) {
+    const tier = RANK_TIERS[i];
+    const tierTotalXp = tier.levels * tier.xpPerLevel;
+    if (remaining < tierTotalXp || i === RANK_TIERS.length - 1) {
+      const levelInRank = Math.floor(remaining / tier.xpPerLevel) + 1;
+      const xpInLevel = remaining % tier.xpPerLevel;
+      const xpForLevel = tier.xpPerLevel;
+      return {
+        rank: tier.rank,
+        title: tier.title,
+        color: tier.color,
+        level: globalLevel + levelInRank - 1,
+        levelInRank,
+        levelsInRank: tier.levels,
+        xpInLevel,
+        xpForLevel,
+        rankProgressPct: Math.min(100, Math.round((remaining / tierTotalXp) * 100)),
+        nextRank: RANK_TIERS[i + 1]?.rank || 'MAX',
+        totalXp,
+      };
+    }
+    remaining -= tierTotalXp;
+    globalLevel += tier.levels;
+  }
+
+  return {
+    rank: 'F-Rank',
+    title: 'Unawakened',
+    color: RANK_TIERS[0].color,
+    level: 1,
+    levelInRank: 1,
+    levelsInRank: 10,
+    xpInLevel: 0,
+    xpForLevel: 100,
+    rankProgressPct: 0,
+    nextRank: 'E-Rank',
+    totalXp: 0,
+  };
+}
+
+export function getChecksForDate(sections = [], dateKey) {
+  let total = 0;
+  for (const sec of sections) {
+    for (const it of sec.items || []) {
+      total += it.completedDates?.[dateKey] || 0;
+    }
+  }
+  return total;
+}
+
+export function getLowCheckDaysStreak(sections = []) {
+  let lowDays = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 14; i++) {
+    const key = formatDateKey(cursor);
+    const count = getChecksForDate(sections, key);
+    if (count <= MIN_DAILY_CHECKS_FOR_XP) {
+      lowDays += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+  return lowDays;
+}
+
+export function getMaiSenseiStatus(sections = []) {
+  const todayKey = getTodayKey();
+  const todayChecks = getChecksForDate(sections, todayKey);
+  const lowDays = getLowCheckDaysStreak(sections);
+
+  if (todayChecks >= 10) {
+    return {
+      mood: 'ecstatic',
+      todayChecks,
+      lowDays,
+      headline: `${todayChecks} checks today — S-Tier pace!`,
+      message: `Impressive work, Hemanth. At ${todayChecks} checks a day, you'll clear a full rank every month.`,
+    };
+  }
+  if (todayChecks >= 8) {
+    return {
+      mood: 'proud',
+      todayChecks,
+      lowDays,
+      headline: `${todayChecks} checks today — Rank-up pace!`,
+      message: `Great momentum today (${todayChecks} checks). Keep hitting 8–10 daily and your next rank is right around the corner.`,
+    };
+  }
+  if (todayChecks >= 7) {
+    return {
+      mood: 'good',
+      todayChecks,
+      lowDays,
+      headline: `${todayChecks} checks today — Safe & steady`,
+      message: `You passed the 7-check mark today. Solid consistency — push for 8+ if you want faster rank-ups.`,
+    };
+  }
+  if (lowDays >= 5) {
+    return {
+      mood: 'strict',
+      todayChecks,
+      lowDays,
+      headline: `Strict Alert: ${lowDays} days at ≤ 6 checks`,
+      message: `${lowDays} days in a row without proper check-ins (${todayChecks} today). Stop making excuses — lock in and clear at least 7 checks right now.`,
+    };
+  }
+  return {
+    mood: 'warning',
+    todayChecks,
+    lowDays,
+    headline: `${todayChecks}/${MIN_DAILY_CHECKS_FOR_XP} checks today (XP locked)`,
+    message:
+      todayChecks < MIN_DAILY_CHECKS_FOR_XP
+        ? `You need at least ${MIN_DAILY_CHECKS_FOR_XP} checks today before XP unlocks. What's holding you back?`
+        : `You hit ${MIN_DAILY_CHECKS_FOR_XP} checks — XP is unlocked, but ≤ 6 is the bare minimum. Aim for 7+!`,
+  };
 }
 
 export function buildSmartSuggestions(sections = []) {

@@ -1,6 +1,10 @@
 import {
   Bell,
+  CheckSquare,
   LayoutDashboard,
+  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Settings,
   Sparkles,
@@ -17,6 +21,9 @@ export default function Sidebar({
   onOpenAddSection,
   onDeleteSection,
   onOpenSettings,
+  onLogout,
+  collapsed,
+  onToggleCollapse,
   mobileOpen,
   onCloseMobile,
 }) {
@@ -26,90 +33,110 @@ export default function Sidebar({
     <>
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs lg:hidden"
           onClick={onCloseMobile}
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-800/80 bg-[#0b0d18]/95 backdrop-blur-xl transition-transform duration-200 lg:static lg:translate-x-0 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-slate-800/80 bg-[#10151f] transition-all duration-200 lg:static lg:translate-x-0 ${
+          collapsed ? 'lg:w-16' : 'lg:w-68'
+        } w-68 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        {/* Brand & Hunter Card */}
-        <div className="border-b border-slate-800/80 p-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-fuchsia-600 to-cyan-500 shadow-lg shadow-fuchsia-500/20">
-                <Sparkles className="h-5 w-5 text-white" />
+        {/* Brand & Collapse Toggle */}
+        <div className="border-b border-slate-800/80 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className={`flex items-center gap-2.5 ${collapsed ? 'lg:mx-auto' : ''}`}>
+              <div
+                title="Mai Tracker"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/15 text-sky-400"
+              >
+                <Sparkles className="h-4 w-4" />
               </div>
-              <div>
-                <h1 className="font-anime text-lg font-bold tracking-wider text-white">
-                  KURO<span className="text-fuchsia-400">QUEST</span>
-                </h1>
-                <p className="text-[10px] uppercase tracking-widest text-slate-400">
-                  Personal System v2.0
-                </p>
-              </div>
+              {!collapsed && (
+                <div className="min-w-0">
+                  <h1 className="font-anime text-base font-bold tracking-wider text-white">
+                    MAI <span className="text-sky-400">TRACKER</span>
+                  </h1>
+                  <p className="truncate text-[10px] text-slate-400">
+                    {state.profile?.hunterName || 'Hemanth'} · {rank.rank}
+                  </p>
+                </div>
+              )}
             </div>
+
+            <button
+              onClick={onToggleCollapse}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:block"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+
             <button
               onClick={onCloseMobile}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
-          {/* Hunter XP & Rank */}
-          <div className="mt-4 rounded-xl border border-slate-800 bg-[#111426]/90 p-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-semibold text-white">
-                  {state.profile?.hunterName || 'Shadow Coder'}
-                </div>
-                <div className="text-[11px] text-slate-400">{rank.title}</div>
-              </div>
-              <span
-                className={`rounded-md border px-2 py-0.5 font-anime text-xs font-bold ${rank.color}`}
-              >
-                {rank.rank}
-              </span>
-            </div>
-            <div className="mt-2.5">
-              <div className="mb-1 flex justify-between text-[11px] text-slate-400">
-                <span className="font-mono-num">LV. {rank.level}</span>
-                <span className="font-mono-num">{rank.xpInLevel} / 100 XP</span>
+          {!collapsed && (
+            <div className="mt-3">
+              <div className="mb-1 flex justify-between font-mono-num text-[10px] text-slate-400">
+                <span>LV. {rank.level}</span>
+                <span>{rank.xpInLevel}/{rank.xpForLevel} XP</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-fuchsia-500 via-purple-500 to-cyan-400 transition-all duration-500"
-                  style={{ width: `${rank.xpInLevel}%` }}
+                  className="h-full rounded-full bg-sky-400 transition-all duration-500"
+                  style={{ width: `${Math.round((rank.xpInLevel / rank.xpForLevel) * 100)}%` }}
                 />
               </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Main Navigation */}
-        <div className="flex-1 overflow-y-auto px-3 py-3">
-          <div className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-            Command Center
-          </div>
+        {/* Navigation */}
+        <div className="flex-1 overflow-y-auto px-2.5 py-3">
           <button
             onClick={() => {
               onSelectView('dashboard');
               onCloseMobile();
             }}
-            className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+            title="Today’s Board"
+            className={`mb-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition ${
+              collapsed ? 'lg:justify-center' : ''
+            } ${
               activeView === 'dashboard'
-                ? 'bg-gradient-to-r from-fuchsia-500/20 to-cyan-500/10 text-white border border-fuchsia-500/30 shadow-sm'
+                ? 'border border-sky-500/30 bg-sky-500/15 text-sky-300'
                 : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
             }`}
           >
-            <span className="flex items-center gap-2.5">
-              <LayoutDashboard className="h-4 w-4 text-fuchsia-400" />
-              <span>Daily Command Deck</span>
-            </span>
+            <LayoutDashboard className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Today’s Board</span>}
+          </button>
+
+          <button
+            onClick={() => {
+              onSelectView('checkin');
+              onCloseMobile();
+            }}
+            title="Daily Check-In"
+            className={`mb-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition ${
+              collapsed ? 'lg:justify-center' : ''
+            } ${
+              activeView === 'checkin'
+                ? 'border border-sky-500/30 bg-sky-500/15 text-sky-300'
+                : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+            }`}
+          >
+            <CheckSquare className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Daily Check-In</span>}
           </button>
 
           <button
@@ -117,37 +144,49 @@ export default function Sidebar({
               onSelectView('reminders');
               onCloseMobile();
             }}
-            className={`mb-4 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+            title="Reminders & Mai Sensei"
+            className={`mb-4 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium transition ${
+              collapsed ? 'lg:justify-center' : ''
+            } ${
               activeView === 'reminders'
-                ? 'bg-gradient-to-r from-cyan-500/20 to-fuchsia-500/10 text-white border border-cyan-500/30 shadow-sm'
+                ? 'border border-sky-500/30 bg-sky-500/15 text-sky-300'
                 : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
             }`}
           >
-            <span className="flex items-center gap-2.5">
-              <Bell className="h-4 w-4 text-cyan-400" />
-              <span>Sensei & Reminders</span>
-            </span>
+            <Bell className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Reminders & Mai Sensei</span>}
           </button>
 
-          {/* Sections Header */}
-          <div className="mb-2 flex items-center justify-between px-2">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-              Quest Sections ({state.sections.length})
-            </span>
-            <button
-              onClick={onOpenAddSection}
-              title="Add new section to navbar"
-              className="flex items-center gap-1 rounded-md border border-fuchsia-500/30 bg-fuchsia-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300 transition hover:bg-fuchsia-500/20"
-            >
-              <Plus className="h-3 w-3" />
-              Add
-            </button>
-          </div>
+          {!collapsed ? (
+            <div className="mb-2 flex items-center justify-between px-2">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+                Sections ({state.sections.length})
+              </span>
+              <button
+                onClick={onOpenAddSection}
+                title="Add new section to navbar"
+                className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 transition hover:border-sky-500/40 hover:text-white"
+              >
+                <Plus className="h-3 w-3" />
+                Add
+              </button>
+            </div>
+          ) : (
+            <div className="mb-2 flex justify-center">
+              <button
+                onClick={onOpenAddSection}
+                title="Add new section"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800/80 text-sky-300 hover:border-sky-500/40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             {state.sections.map((sec) => {
               const isActive = activeView === sec.id;
-              const theme = COLOR_THEMES[sec.color] || COLOR_THEMES.fuchsia;
+              const theme = COLOR_THEMES[sec.color] || COLOR_THEMES.sky;
               const totalItems = sec.items?.length || 0;
               const completedItems = (sec.items || []).filter(
                 (it) => getItemProgress(it).isComplete
@@ -156,9 +195,11 @@ export default function Sidebar({
               return (
                 <div
                   key={sec.id}
-                  className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-sm transition ${
+                  className={`group flex items-center justify-between rounded-xl px-2 py-1.5 text-sm transition ${
+                    collapsed ? 'lg:justify-center' : ''
+                  } ${
                     isActive
-                      ? 'border border-slate-700 bg-slate-800/80 text-white shadow-sm'
+                      ? 'bg-slate-800 text-white'
                       : 'text-slate-300 hover:bg-slate-800/50 hover:text-white'
                   }`}
                 >
@@ -167,37 +208,44 @@ export default function Sidebar({
                       onSelectView(sec.id);
                       onCloseMobile();
                     }}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    title={`${sec.name} (${completedItems}/${totalItems})`}
+                    className={`flex min-w-0 items-center gap-2.5 text-left ${
+                      collapsed ? '' : 'flex-1'
+                    }`}
                   >
                     <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${theme.badge}`}
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${theme.badge}`}
                     >
                       <SectionIcon name={sec.icon} className="h-3.5 w-3.5" />
                     </span>
-                    <span className="truncate font-medium">{sec.name}</span>
+                    {!collapsed && (
+                      <span className="truncate text-xs font-medium">{sec.name}</span>
+                    )}
                   </button>
 
-                  <div className="flex items-center gap-1.5">
-                    {sec.profileUrl && (
-                      <span
-                        title="Profile URL linked"
-                        className="h-1.5 w-1.5 rounded-full bg-emerald-400"
-                      />
-                    )}
-                    <span className="font-mono-num text-[11px] text-slate-400">
-                      {completedItems}/{totalItems}
-                    </span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSection(sec.id);
-                      }}
-                      title={`Remove ${sec.name} section`}
-                      className="hidden rounded p-1 text-slate-500 hover:bg-rose-500/20 hover:text-rose-400 group-hover:block"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  {!collapsed && (
+                    <div className="flex items-center gap-1.5">
+                      {sec.profileUrl && (
+                        <span
+                          title="Profile URL linked"
+                          className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                        />
+                      )}
+                      <span className="font-mono-num text-[11px] text-slate-400">
+                        {completedItems}/{totalItems}
+                      </span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteSection(sec.id);
+                        }}
+                        title={`Remove ${sec.name}`}
+                        className="hidden rounded p-1 text-slate-500 hover:text-rose-400 group-hover:block"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -205,18 +253,27 @@ export default function Sidebar({
         </div>
 
         {/* Footer */}
-        <div className="border-t border-slate-800/80 p-3">
+        <div
+          className={`flex items-center gap-2 border-t border-slate-800/80 p-2.5 ${
+            collapsed ? 'lg:flex-col' : ''
+          }`}
+        >
           <button
             onClick={onOpenSettings}
-            className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white"
+            title="Settings"
+            className={`flex items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/60 px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-700 hover:text-white ${
+              collapsed ? 'w-full' : 'flex-1'
+            }`}
           >
-            <span className="flex items-center gap-2">
-              <Settings className="h-4 w-4 text-slate-400" />
-              <span>Settings & API Keys</span>
-            </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-              Local
-            </span>
+            <Settings className="h-3.5 w-3.5 shrink-0" />
+            {!collapsed && <span>Settings</span>}
+          </button>
+          <button
+            onClick={onLogout}
+            title="Sign out"
+            className="flex items-center justify-center rounded-xl border border-slate-800 bg-slate-900/60 px-2.5 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
           </button>
         </div>
       </aside>
