@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import crypto from 'node:crypto';
@@ -12,6 +11,10 @@ import { inspectProfile } from './scrapers.js';
 const IS_SERVERLESS = Boolean(
   process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
+
+if (!IS_SERVERLESS) {
+  await import('dotenv/config');
+}
 
 let __dirname = process.cwd();
 try {
