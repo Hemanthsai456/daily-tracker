@@ -352,9 +352,13 @@ export default function App() {
 
     if (isToday) {
       const minChecks = Number(state?.rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
-      if (xpDelta > 0) showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
-      else if (xpDelta === 0 && afterChecks < minChecks) {
-        showToast(`${afterChecks}/${minChecks} checks today to unlock XP`);
+      if (xpDelta !== 0) {
+        const sign = xpDelta > 0 ? '+' : '';
+        showToast(
+          afterChecks < minChecks
+            ? `${sign}${xpDelta} XP (${afterChecks}/${minChecks} checks today)`
+            : `${sign}${xpDelta} XP (${afterChecks} checks today)`
+        );
       }
     }
   }
@@ -390,9 +394,9 @@ export default function App() {
   }
 
   function handleToggleSubItem(sectionId, itemId, subId) {
-    let awarded = false;
-    updateTrackerState((prev) => {
-      const sections = prev.sections.map((sec) => {
+    updateTrackerState((prev) => ({
+      ...prev,
+      sections: prev.sections.map((sec) => {
         if (sec.id !== sectionId) return sec;
         return {
           ...sec,
@@ -400,24 +404,14 @@ export default function App() {
             if (it.id !== itemId) return it;
             return {
               ...it,
-              subItems: (it.subItems || []).map((sub) => {
-                if (sub.id !== subId) return sub;
-                if (!sub.done) awarded = true;
-                return { ...sub, done: !sub.done };
-              }),
+              subItems: (it.subItems || []).map((sub) =>
+                sub.id !== subId ? sub : { ...sub, done: !sub.done }
+              ),
             };
           }),
         };
-      });
-      return {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          xp: (prev.profile?.xp || 0) + (awarded ? 10 : 0),
-        },
-        sections,
-      };
-    });
+      }),
+    }));
   }
 
   function handleAddSubItem(sectionId, itemId, title) {
