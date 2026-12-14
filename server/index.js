@@ -222,6 +222,7 @@ function migrateDb(db) {
   return { db, changed };
 }
 
+const REDIS_KEY = 'mai-tracker:db';
 const GIST_FILENAME = 'mai-tracker-db.json';
 const GIST_DESCRIPTION = 'mai-daily-tracker-db';
 let cachedGistId = process.env.GIST_DB_ID || null;
@@ -230,6 +231,35 @@ let lastPersistenceError = '';
 
 function getEnvToken(name) {
   return (process.env[name] || '').trim().replace(/^['"]|['"]$/g, '');
+}
+
+function getRedisConfig() {
+  const url = getEnvToken('KV_REST_API_URL') || getEnvToken('UPSTASH_REDIS_REST_URL');
+  const token = getEnvToken('KV_REST_API_TOKEN') || getEnvToken('UPSTASH_REDIS_REST_TOKEN');
+  if (!url || !token) return null;
+  return { url: url.replace(/\/+$/, ''), token };
+}
+
+async function redisGetJson(cfg, key) {
+  const res = await fetch(`${cfg.url}/get/${encodeURIComponent(key)}`, {
+    headers: { Authorization: `Bearer ${cfg.token}` },
+  });
+  if (!res.ok) throw new Error(`Redis read failed (${res.status})`);
+  const data = await res.json();
+  if (!data.result) return null;
+  return typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+}
+
+async function redisSetJson(cfg, key, value) {
+  const res = await fetch(`${cfg.url}/set/${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(JSON.stringify(value)),
+  });
+  if (!res.ok) throw new Error(`Redis write failed (${res.status})`);
 }
 
 async function findOrCreateGist(token) {
@@ -269,6 +299,55 @@ async function findOrCreateGist(token) {
 
 async function readDb() {
   if (IS_SERVERLESS) {
+    const redis = getRedisConfig();
+    if (redis) {
+      try {
+        const raw = await redisGetJson(redis, REDIS_KEY);
+        if (raw) {
+          lastPersistenceMode = 'redis';
+          lastPersistenceError = '';
+          const { db, changed } = migrateDb(raw);
+          if (changed) await redisSetJson(redis, REDIS_KEY, db);
+          return db;
+        }
+        // First-time Redis init: migrate from existing Gist if available, else default
+        const token = getEnvToken('GITHUB_TOKEN');
+        if (token) {
+          try {
+            const gistId = await findOrCreateGist(token);
+            const gRes = await fetch(`https://api.github.com/gists/${gistId}`, {
+              headers: {
+                Accept: 'application/vnd.github+json',
+                Authorization: `Bearer ${token}`,
+                'User-Agent': 'mai-daily-tracker',
+              },
+            });
+            if (gRes.ok) {
+              const gist = await gRes.json();
+              const content = gist.files?.[GIST_FILENAME]?.content;
+              if (content) {
+                const { db } = migrateDb(JSON.parse(content));
+                await redisSetJson(redis, REDIS_KEY, db);
+                lastPersistenceMode = 'redis';
+                lastPersistenceError = '';
+                return db;
+              }
+            }
+          } catch {
+            // Fall through to default state
+          }
+        }
+        const initial = createDefaultState();
+        initial.profile.hunterName = ADMIN_USERNAME;
+        await redisSetJson(redis, REDIS_KEY, initial);
+        lastPersistenceMode = 'redis';
+        lastPersistenceError = '';
+        return initial;
+      } catch (err) {
+        lastPersistenceError = err.message;
+      }
+    }
+
     const token = getEnvToken('GITHUB_TOKEN');
     if (token) {
       try {
@@ -334,6 +413,20 @@ async function readDb() {
 
 async function writeDb(state) {
   if (IS_SERVERLESS) {
+    const redis = getRedisConfig();
+    if (redis) {
+      try {
+        await redisSetJson(redis, REDIS_KEY, state);
+        lastPersistenceMode = 'redis';
+        lastPersistenceError = '';
+        await fs.writeFile('/tmp/tracker-db.json', JSON.stringify(state, null, 2), 'utf-8').catch(() => {});
+        return;
+      } catch (err) {
+        lastPersistenceMode = 'ephemeral-tmp';
+        lastPersistenceError = err.message;
+      }
+    }
+
     const token = getEnvToken('GITHUB_TOKEN');
     if (token) {
       try {
