@@ -745,6 +745,12 @@ export default function App() {
               onToggleDate={handleToggleDate}
               onToggleSubItem={handleToggleSubItem}
               onSelectSection={(id) => setActiveView(id)}
+              onReorderColumns={(nextOrder) =>
+                updateTrackerState((prev) => ({
+                  ...prev,
+                  checkInColumnOrder: nextOrder,
+                }))
+              }
             />
           )}
 

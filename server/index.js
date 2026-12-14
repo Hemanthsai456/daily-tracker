@@ -228,6 +228,10 @@ let cachedGistId = process.env.GIST_DB_ID || null;
 let lastPersistenceMode = IS_SERVERLESS ? 'ephemeral-tmp' : 'local-file';
 let lastPersistenceError = '';
 
+function getEnvToken(name) {
+  return (process.env[name] || '').trim().replace(/^['"]|['"]$/g, '');
+}
+
 async function findOrCreateGist(token) {
   if (cachedGistId) return cachedGistId;
   const headers = {
@@ -265,7 +269,7 @@ async function findOrCreateGist(token) {
 
 async function readDb() {
   if (IS_SERVERLESS) {
-    const token = process.env.GITHUB_TOKEN;
+    const token = getEnvToken('GITHUB_TOKEN');
     if (token) {
       try {
         const gistId = await findOrCreateGist(token);
@@ -330,7 +334,7 @@ async function readDb() {
 
 async function writeDb(state) {
   if (IS_SERVERLESS) {
-    const token = process.env.GITHUB_TOKEN;
+    const token = getEnvToken('GITHUB_TOKEN');
     if (token) {
       try {
         const gistId = await findOrCreateGist(token);
