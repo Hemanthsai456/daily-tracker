@@ -271,8 +271,13 @@ export function normalizeState(data) {
     });
   }
 
+  const rules = data.rules || DEFAULT_RULES;
   return {
     ...data,
+    profile: {
+      ...data.profile,
+      xp: recomputeTotalXp(sections, rules),
+    },
     sections,
     maiChat: data.maiChat || {
       activeThreadId: 'thread-default',
@@ -342,6 +347,26 @@ export const RANK_TIERS = [
   { rank: 'A-Rank', title: 'System Ace', levels: 26, xpPerLevel: 340, color: 'text-rose-300 border-rose-500/40 bg-rose-500/15' },
   { rank: 'S-Rank', title: 'Shadow Monarch', levels: 30, xpPerLevel: 400, color: 'text-cyan-300 border-cyan-400/50 bg-cyan-500/15' },
 ];
+
+export function recomputeTotalXp(sections = [], rules = DEFAULT_RULES) {
+  const dateSet = new Set();
+  for (const sec of sections) {
+    for (const it of sec.items || []) {
+      for (const [k, v] of Object.entries(it.completedDates || {})) {
+        if ((Number(v) || 0) > 0) dateSet.add(k);
+      }
+    }
+  }
+  const xpNormal = Number(rules?.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
+  const xpBelow = Number(rules?.xpBelowMin) || DEFAULT_RULES.xpBelowMin;
+  let total = 0;
+  for (const dateKey of dateSet) {
+    const checks = getChecksForDate(sections, dateKey);
+    const minChecks = getMinChecksForDate(rules, dateKey);
+    total += checks < minChecks ? checks * xpBelow : checks * xpNormal;
+  }
+  return total;
+}
 
 export function getRankInfo(totalXp = 0) {
   let remaining = Math.max(0, totalXp);

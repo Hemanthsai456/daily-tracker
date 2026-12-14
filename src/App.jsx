@@ -31,6 +31,7 @@ import {
   getMinChecksForDate,
   getTodayKey,
   normalizeState,
+  recomputeTotalXp,
 } from './utils/trackerHelpers';
 
 const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
@@ -303,7 +304,7 @@ export default function App() {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: Math.max(0, (prev.profile?.xp || 0) + xpDelta),
+          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES),
         },
         sections: nextSections,
       };
@@ -343,7 +344,7 @@ export default function App() {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: Math.max(0, (prev.profile?.xp || 0) + xpDelta),
+          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES),
         },
         sections: nextSections,
       };
@@ -382,7 +383,7 @@ export default function App() {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: Math.max(0, (prev.profile?.xp || 0) + xpDelta),
+          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES),
         },
         sections: nextSections,
       };
@@ -603,12 +604,19 @@ export default function App() {
   }
 
   function handleSaveSettings({ hunterName, githubToken, geminiApiKey, rules }) {
-    updateTrackerState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, hunterName: hunterName || 'Hemanth' },
-      settings: { ...prev.settings, githubToken, geminiApiKey },
-      rules: rules || prev.rules || DEFAULT_RULES,
-    }));
+    updateTrackerState((prev) => {
+      const nextRules = rules || prev.rules || DEFAULT_RULES;
+      return {
+        ...prev,
+        profile: {
+          ...prev.profile,
+          hunterName: hunterName || 'Hemanth',
+          xp: recomputeTotalXp(prev.sections, nextRules),
+        },
+        settings: { ...prev.settings, githubToken, geminiApiKey },
+        rules: nextRules,
+      };
+    });
     showToast('Settings saved');
   }
 
