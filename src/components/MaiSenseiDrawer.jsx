@@ -13,9 +13,12 @@ import { apiUrl } from '../utils/api';
 import {
   DEFAULT_RULES,
   calculateStreak,
+  getCheckedQuestTitles,
   getItemProgress,
   getMaiSenseiStatus,
+  getMinChecksForDate,
   getRankInfo,
+  getTodayKey,
 } from '../utils/trackerHelpers';
 
 export default function MaiSenseiDrawer({
@@ -92,11 +95,15 @@ export default function MaiSenseiDrawer({
       }),
     }));
 
+    const todayKey = getTodayKey();
     return {
       hunterName: state.profile?.hunterName || 'Hemanth',
       rank,
       rules,
+      todayDate: todayKey,
+      todayMinChecks: getMinChecksForDate(rules, todayKey),
       todayChecks: mai.todayChecks,
+      checkedTodayTitles: getCheckedQuestTitles(state.sections, todayKey),
       lowDaysStreak: mai.lowDays,
       mood: mai.mood,
       sections,

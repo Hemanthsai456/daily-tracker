@@ -391,10 +391,24 @@ export function getChecksForDate(sections = [], dateKey) {
   let total = 0;
   for (const sec of sections) {
     for (const it of sec.items || []) {
-      total += it.completedDates?.[dateKey] || 0;
+      if ((it.completedDates?.[dateKey] || 0) > 0) {
+        total += 1;
+      }
     }
   }
   return total;
+}
+
+export function getCheckedQuestTitles(sections = [], dateKey) {
+  const titles = [];
+  for (const sec of sections) {
+    for (const it of sec.items || []) {
+      if ((it.completedDates?.[dateKey] || 0) > 0) {
+        titles.push(`${sec.name}: ${it.title}`);
+      }
+    }
+  }
+  return titles;
 }
 
 export function getLowCheckDaysStreak(

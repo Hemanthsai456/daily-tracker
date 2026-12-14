@@ -485,8 +485,11 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
     userApiKey,
   } = req.body || {};
   const apiKey = userApiKey || process.env.GEMINI_API_KEY;
-  const minChecks = fullContext?.rules?.minDailyChecks || 6;
+  const minChecks = fullContext?.todayMinChecks ?? fullContext?.rules?.minDailyChecks ?? 5;
   const strictDays = fullContext?.rules?.strictAfterLowDays || 5;
+  const xpBelow = fullContext?.rules?.xpBelowMin ?? 2;
+  const xpNormal = fullContext?.rules?.xpPerCheck ?? 4;
+  const checkedTitles = fullContext?.checkedTodayTitles || [];
   const memoryNote = extractMemoryNote(message);
 
   const tone =
@@ -519,16 +522,25 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
 
     const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study & life accountability mentor. Talk naturally like a real person who knows all of Hemanth's data and remembers past conversations.
 Hemanth may address you using any natural variation or honorific (such as Mai, Mai-san, Mai sensei, Sensei, Mai-chan, Coach, etc.) — always recognize he is speaking to you and respond naturally.
-Important track context:
-- GeeksforGeeks "160 Days DSA Challenge" refers to the official GfG 160-Day DSA Problem Solving batch (https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources), tracked via daily problems and totalDaysLogged out of 160.
-- Check-in rules: minimum ${minChecks} checks/day to unlock ${fullContext?.rules?.xpPerCheck || 4} XP/check (below ${minChecks} gives +${fullContext?.rules?.xpBelowMin || 2} XP/check).
 
-Here is Hemanth's complete live tracker data (ranks, XP, rules, all sections, quests, sub-quests, streaks, and synced platform stats):
+AUTHORITATIVE LIVE TRUTH FOR TODAY (NEVER GUESS OR CONTRADICT THIS):
+- Checked quests today (from Daily Check-In table, 1 per ticked quest): ${todayChecks}
+- Quests ticked today: ${checkedTitles.length > 0 ? checkedTitles.join(', ') : 'None yet'}
+- Today's required minimum checks: ${minChecks}
+- XP rules: < ${minChecks} checks earns +${xpBelow} XP/check; >= ${minChecks} checks earns ${xpNormal} XP/check.
+- Current Rank: ${rankInfo.rank || 'F-Rank'} (Level ${rankInfo.level || 1}, ${rankInfo.xpInLevel || 0}/${rankInfo.xpForLevel || 120} XP)
+
+STRICT ACCURACY RULES:
+1. If Hemanth asks how many checks he has or claims a different number (e.g. "I am at 3 checks"), ALWAYS trust ONLY the live count (${todayChecks}) above. Do NOT agree with him if he states a wrong number — calmly tell him the exact count (${todayChecks}) and which quests are ticked.
+2. NEVER invent XP numbers or minimum thresholds — ONLY quote ${xpBelow} XP below min, ${xpNormal} XP at/above min, and ${minChecks} min checks for today.
+3. GeeksforGeeks "160 Days DSA Challenge" refers to the official GfG 160-Day DSA Problem Solving batch (https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources), tracked via daily problems and totalDaysLogged out of 160.
+
+Here is Hemanth's complete live tracker data:
 ${contextBlock}
 ${memoryBlock}
 
 Required tone right now: ${tone}
-Keep replies natural, conversational, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown). Reference specific quests, streaks, or past commitments when relevant.`;
+Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown).`;
 
     // Ensure contents starts with a 'user' turn and alternates cleanly
     const rawTurns = [
