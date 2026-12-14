@@ -39,6 +39,7 @@ export default function QuestCard({
   const [editTitle, setEditTitle] = useState(item.title);
   const [editFreq, setEditFreq] = useState(item.frequency);
   const [editTarget, setEditTarget] = useState(item.target);
+  const [editTotalGoal, setEditTotalGoal] = useState(item.totalGoal || '');
   const [editUnit, setEditUnit] = useState(item.unit || 'tasks');
   const [editNotes, setEditNotes] = useState(item.notes || '');
   const [editChallengeUrl, setEditChallengeUrl] = useState(item.challengeUrl || '');
@@ -56,6 +57,7 @@ export default function QuestCard({
       title: editTitle.trim(),
       frequency: editFreq,
       target: Math.max(1, Number(editTarget) || 1),
+      totalGoal: editTotalGoal ? Math.max(1, Number(editTotalGoal)) : null,
       unit: editUnit.trim() || 'tasks',
       notes: editNotes.trim(),
       challengeUrl: editChallengeUrl.trim(),
@@ -96,7 +98,7 @@ export default function QuestCard({
             onChange={(e) => setEditTitle(e.target.value)}
             className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
           />
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
             <div>
               <label className="mb-1 block text-[11px] text-slate-400">Schedule</label>
               <select
@@ -121,6 +123,20 @@ export default function QuestCard({
                 max={100}
                 value={editTarget}
                 onChange={(e) => setEditTarget(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">
+                Overall Goal (opt.)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={editTotalGoal}
+                onChange={(e) => setEditTotalGoal(e.target.value)}
+                placeholder="e.g. 160"
                 className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
               />
             </div>
@@ -245,10 +261,20 @@ export default function QuestCard({
           </div>
 
           <div className="mt-3">
-            <div className="mb-1 flex items-center justify-between text-xs">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-mono-num text-slate-300">
                 <strong className="text-white">{prog.current}</strong> / {prog.target}{' '}
                 {item.unit || 'tasks'} {prog.periodLabel}
+                {item.totalGoal ? (
+                  <span className="ml-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    Total:{' '}
+                    {Object.values(item.completedDates || {}).reduce(
+                      (sum, v) => sum + (Number(v) || 0),
+                      0
+                    )}{' '}
+                    / {item.totalGoal}
+                  </span>
+                ) : null}
               </span>
               <span className="font-mono-num text-[11px] text-slate-400">{prog.pct}%</span>
             </div>

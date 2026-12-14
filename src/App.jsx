@@ -28,6 +28,7 @@ import {
   getChecksForDate,
   getItemProgress,
   getMaiSenseiStatus,
+  getMinChecksForDate,
   getTodayKey,
   normalizeState,
 } from './utils/trackerHelpers';
@@ -190,7 +191,7 @@ export default function App() {
         lastNotifiedDateRef.current = today;
         const rules = state.rules || DEFAULT_RULES;
         const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
-        if (mai.todayChecks <= rules.minDailyChecks) {
+        if (mai.todayChecks <= getMinChecksForDate(rules, today)) {
           new Notification(`Mai Sensei (${mai.headline})`, {
             body: mai.message,
           });
@@ -260,9 +261,9 @@ export default function App() {
     });
   }
 
-  function calcDailyXp(checkCount, rules = state?.rules || DEFAULT_RULES) {
+  function calcDailyXp(checkCount, rules = state?.rules || DEFAULT_RULES, dateKey = getTodayKey()) {
     if (checkCount <= 0) return 0;
-    const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
+    const minChecks = getMinChecksForDate(rules, dateKey);
     const xpNormal = Number(rules?.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
     const xpBelow = Number(rules?.xpBelowMin) || DEFAULT_RULES.xpBelowMin;
     return checkCount < minChecks ? checkCount * xpBelow : checkCount * xpNormal;
@@ -308,7 +309,7 @@ export default function App() {
       };
     });
 
-    const minChecks = Number(state?.rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
+    const minChecks = getMinChecksForDate(state?.rules || DEFAULT_RULES, today);
     if (justCompleted) fireConfetti();
     if (afterChecks < minChecks) {
       showToast(`+${xpDelta} XP (${afterChecks}/${minChecks} checks today)`);
@@ -374,7 +375,9 @@ export default function App() {
         };
       });
       afterChecks = getChecksForDate(nextSections, dateKey);
-      xpDelta = calcDailyXp(afterChecks) - calcDailyXp(beforeChecks);
+      xpDelta =
+        calcDailyXp(afterChecks, prev.rules || DEFAULT_RULES, dateKey) -
+        calcDailyXp(beforeChecks, prev.rules || DEFAULT_RULES, dateKey);
       return {
         ...prev,
         profile: {
@@ -386,7 +389,7 @@ export default function App() {
     });
 
     if (isToday) {
-      const minChecks = Number(state?.rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
+      const minChecks = getMinChecksForDate(state?.rules || DEFAULT_RULES, today);
       if (xpDelta !== 0) {
         const sign = xpDelta > 0 ? '+' : '';
         showToast(

@@ -142,6 +142,10 @@ function migrateDb(db) {
       gfgItem.challengeUrl = 'https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources';
       changed = true;
     }
+    if (gfgItem && !gfgItem.totalGoal) {
+      gfgItem.totalGoal = 160;
+      changed = true;
+    }
   }
   const acadSec = db.sections?.find((s) => s.id === 'sec-academic');
   if (acadSec && acadSec.name === 'Academic & AI/ML') {

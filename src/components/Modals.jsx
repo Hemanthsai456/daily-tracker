@@ -330,14 +330,59 @@ export function SettingsModal({
   const [hunterName, setHunterName] = useState(state.profile?.hunterName || 'Hemanth');
   const [githubToken, setGithubToken] = useState(state.settings?.githubToken || '');
   const [geminiApiKey, setGeminiApiKey] = useState(state.settings?.geminiApiKey || '');
-  const [minDailyChecks, setMinDailyChecks] = useState(state.rules?.minDailyChecks ?? 6);
+  const [minDailyChecks, setMinDailyChecks] = useState(state.rules?.minDailyChecks ?? 5);
   const [xpBelowMin, setXpBelowMin] = useState(state.rules?.xpBelowMin ?? 2);
   const [xpPerCheck, setXpPerCheck] = useState(state.rules?.xpPerCheck ?? 4);
   const [strictAfterLowDays, setStrictAfterLowDays] = useState(
     state.rules?.strictAfterLowDays ?? 5
   );
+  const [dayTargets, setDayTargets] = useState(
+    state.rules?.dayTargets || {
+      mon: 5,
+      tue: 5,
+      wed: 5,
+      thu: 5,
+      fri: 5,
+      sat: 5,
+      sun: 6,
+    }
+  );
+  const [dateOverrides, setDateOverrides] = useState(state.rules?.dateOverrides || []);
+  const [ovLabel, setOvLabel] = useState('');
+  const [ovStart, setOvStart] = useState('');
+  const [ovEnd, setOvEnd] = useState('');
+  const [ovMin, setOvMin] = useState(6);
 
   if (!open) return null;
+
+  function applyNormalToWeekdays(val) {
+    const n = Math.max(1, Number(val) || 5);
+    setMinDailyChecks(n);
+    setDayTargets((prev) => ({
+      ...prev,
+      mon: n,
+      tue: n,
+      wed: n,
+      thu: n,
+      fri: n,
+      sat: n,
+    }));
+  }
+
+  function addOverride() {
+    if (!ovStart) return;
+    const entry = {
+      id: `ov-${Date.now()}`,
+      label: ovLabel.trim() || (ovEnd && ovEnd !== ovStart ? 'Date Range' : 'Special Day'),
+      startDate: ovStart,
+      endDate: ovEnd || ovStart,
+      minChecks: Math.max(1, Number(ovMin) || 1),
+    };
+    setDateOverrides((prev) => [...prev, entry]);
+    setOvLabel('');
+    setOvStart('');
+    setOvEnd('');
+  }
 
   function handleSave(e) {
     e.preventDefault();
@@ -346,10 +391,12 @@ export function SettingsModal({
       githubToken,
       geminiApiKey,
       rules: {
-        minDailyChecks: Math.max(1, Number(minDailyChecks) || 6),
+        minDailyChecks: Math.max(1, Number(minDailyChecks) || 5),
         xpBelowMin: Math.max(0, Number(xpBelowMin) || 2),
         xpPerCheck: Math.max(1, Number(xpPerCheck) || 4),
         strictAfterLowDays: Math.max(1, Number(strictAfterLowDays) || 5),
+        dayTargets,
+        dateOverrides,
       },
     });
     onClose();
@@ -357,7 +404,7 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-      <div className="clean-panel w-full max-w-lg rounded-2xl p-6">
+      <div className="clean-panel max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-6">
         <div className="flex items-center justify-between">
           <h3 className="font-anime text-lg font-bold text-white">
             Settings & Optional API Keys
@@ -406,13 +453,13 @@ export function SettingsModal({
 
           <div className="grid grid-cols-2 gap-2.5 border-t border-slate-800 pt-3 sm:grid-cols-4">
             <div>
-              <label className="mb-1 block text-[11px] text-slate-400">Min Checks/Day</label>
+              <label className="mb-1 block text-[11px] text-slate-400">Normal Min/Day</label>
               <input
                 type="number"
                 min={1}
                 max={30}
                 value={minDailyChecks}
-                onChange={(e) => setMinDailyChecks(e.target.value)}
+                onChange={(e) => applyNormalToWeekdays(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
               />
             </div>
@@ -449,6 +496,134 @@ export function SettingsModal({
                 className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
               />
             </div>
+          </div>
+
+          {/* Alarm-style Weekly Schedule */}
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-200">
+                Weekly Schedule (like Phone Alarm)
+              </span>
+              <span className="text-[10px] text-slate-400">
+                Normal: {minDailyChecks} · Sun: {dayTargets.sun ?? 6}
+              </span>
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {[
+                { key: 'mon', label: 'M' },
+                { key: 'tue', label: 'T' },
+                { key: 'wed', label: 'W' },
+                { key: 'thu', label: 'T' },
+                { key: 'fri', label: 'F' },
+                { key: 'sat', label: 'S' },
+                { key: 'sun', label: 'S' },
+              ].map((d) => {
+                const val = dayTargets[d.key] ?? minDailyChecks;
+                const isCustom = Number(val) !== Number(minDailyChecks);
+                return (
+                  <div
+                    key={d.key}
+                    className={`flex flex-col items-center rounded-xl border p-1.5 ${
+                      isCustom
+                        ? 'border-sky-500/50 bg-sky-500/10'
+                        : 'border-slate-800 bg-[#0d1117]'
+                    }`}
+                  >
+                    <span
+                      className={`text-[10px] font-bold ${
+                        d.key === 'sun' ? 'text-amber-300' : 'text-slate-400'
+                      }`}
+                    >
+                      {d.label}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={val}
+                      onChange={(e) =>
+                        setDayTargets((prev) => ({
+                          ...prev,
+                          [d.key]: Math.max(1, Number(e.target.value) || 1),
+                        }))
+                      }
+                      className="mt-1 w-full bg-transparent text-center font-mono-num text-xs font-bold text-white focus:outline-none"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Holiday / Specific Date or Range Overrides */}
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <span className="block text-xs font-semibold text-slate-200">
+              Holiday / Custom Date Overrides
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+              <input
+                type="text"
+                value={ovLabel}
+                onChange={(e) => setOvLabel(e.target.value)}
+                placeholder="Label (Holiday)"
+                className="col-span-2 rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white sm:col-span-1"
+              />
+              <input
+                type="date"
+                value={ovStart}
+                onChange={(e) => setOvStart(e.target.value)}
+                title="Start date"
+                className="rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white"
+              />
+              <input
+                type="date"
+                value={ovEnd}
+                onChange={(e) => setOvEnd(e.target.value)}
+                title="End date (optional)"
+                className="rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white"
+              />
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={ovMin}
+                onChange={(e) => setOvMin(e.target.value)}
+                title="Min checks"
+                className="rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={addOverride}
+                className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+              >
+                + Add
+              </button>
+            </div>
+            {dateOverrides.length > 0 && (
+              <div className="space-y-1">
+                {dateOverrides.map((ov) => (
+                  <div
+                    key={ov.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0d1117] px-2.5 py-1.5 text-[11px] text-slate-200"
+                  >
+                    <span>
+                      <strong>{ov.label}</strong>: {ov.startDate}
+                      {ov.endDate && ov.endDate !== ov.startDate ? ` → ${ov.endDate}` : ''} ·{' '}
+                      <span className="text-sky-300">Min {ov.minChecks}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDateOverrides((prev) => prev.filter((x) => x.id !== ov.id))
+                      }
+                      className="text-slate-400 hover:text-rose-400"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-3">

@@ -133,6 +133,9 @@ export function normalizeState(data) {
             updated.challengeUrl =
               'https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources';
           }
+          if (!updated.totalGoal) {
+            updated.totalGoal = 160;
+          }
           return updated;
         }
         return it;
@@ -288,13 +291,46 @@ export function normalizeState(data) {
 }
 
 export const DEFAULT_RULES = {
-  minDailyChecks: 6,
+  minDailyChecks: 5,
   xpPerCheck: 4,
   xpBelowMin: 2,
   strictAfterLowDays: 5,
+  dayTargets: {
+    mon: 5,
+    tue: 5,
+    wed: 5,
+    thu: 5,
+    fri: 5,
+    sat: 5,
+    sun: 6,
+  },
+  dateOverrides: [],
 };
 
-export const MIN_DAILY_CHECKS_FOR_XP = 6;
+export const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+export function getMinChecksForDate(rules = DEFAULT_RULES, dateKey = getTodayKey()) {
+  const r = rules || DEFAULT_RULES;
+  const overrides = Array.isArray(r.dateOverrides) ? r.dateOverrides : [];
+  for (const ov of overrides) {
+    const start = ov.startDate;
+    const end = ov.endDate || ov.startDate;
+    if (start && dateKey >= start && dateKey <= end) {
+      return Math.max(1, Number(ov.minChecks) || 1);
+    }
+  }
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (y && m && d) {
+    const dayKey = WEEKDAY_KEYS[new Date(y, m - 1, d).getDay()];
+    const dayVal = r.dayTargets?.[dayKey];
+    if (dayVal !== undefined && dayVal !== null && dayVal !== '') {
+      return Math.max(1, Number(dayVal) || 1);
+    }
+  }
+  return Math.max(1, Number(r.minDailyChecks) || DEFAULT_RULES.minDailyChecks);
+}
+
+export const MIN_DAILY_CHECKS_FOR_XP = 5;
 export const XP_PER_CHECK = 4;
 
 export const RANK_TIERS = [
@@ -366,7 +402,6 @@ export function getLowCheckDaysStreak(
   rules = DEFAULT_RULES,
   startDate = '2026-12-14'
 ) {
-  const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
   let lowDays = 0;
   const cursor = new Date();
   for (let i = 0; i < 14; i++) {
@@ -374,8 +409,9 @@ export function getLowCheckDaysStreak(
     if (startDate && key < startDate) {
       break;
     }
+    const minForDay = getMinChecksForDate(rules, key);
     const count = getChecksForDate(sections, key);
-    if (count <= minChecks) {
+    if (count <= minForDay) {
       lowDays += 1;
       cursor.setDate(cursor.getDate() - 1);
     } else {
@@ -390,9 +426,9 @@ export function getMaiSenseiStatus(
   rules = DEFAULT_RULES,
   startDate = '2026-12-14'
 ) {
-  const minChecks = Number(rules?.minDailyChecks) || DEFAULT_RULES.minDailyChecks;
-  const strictDays = Number(rules?.strictAfterLowDays) || DEFAULT_RULES.strictAfterLowDays;
   const todayKey = getTodayKey();
+  const minChecks = getMinChecksForDate(rules, todayKey);
+  const strictDays = Number(rules?.strictAfterLowDays) || DEFAULT_RULES.strictAfterLowDays;
   const todayChecks = getChecksForDate(sections, todayKey);
   const lowDays = getLowCheckDaysStreak(sections, rules, startDate);
 
