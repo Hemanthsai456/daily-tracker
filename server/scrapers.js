@@ -266,9 +266,23 @@ export async function inspectGfG(profileUrl) {
   const $ = cheerio.load(html);
   const bodyText = $('body').text();
 
-  const scoreMatch = bodyText.match(/Coding Score\s*(\d+)/i);
-  const solvedMatch = bodyText.match(/Problem Solved\s*(\d+)/i) || bodyText.match(/Problems Solved\s*(\d+)/i);
-  const potdMatch = bodyText.match(/POTD\s*Streak\s*(\d+)/i) || bodyText.match(/Longest Streak\s*(\d+)/i);
+  const extractJsonNum = (field) => {
+    const re = new RegExp(`\\\\?"${field}\\\\?":\\s*(\\d+)`, 'i');
+    const m = html.match(re);
+    return m ? m[1] : null;
+  };
+
+  const codingScore =
+    extractJsonNum('score') ??
+    (bodyText.match(/Coding Score\s*(\d+)/i)?.[1] || 'N/A');
+  const problemsSolved =
+    extractJsonNum('total_problems_solved') ??
+    (bodyText.match(/Problems?\s*Solved\s*(\d+)/i)?.[1] || 'N/A');
+  const potdStreak =
+    extractJsonNum('pod_solved_current_streak') ??
+    extractJsonNum('pod_solved_longest_streak') ??
+    (bodyText.match(/POTD\s*Streak\s*(\d+)/i)?.[1] || null);
+  const instituteRank = extractJsonNum('institute_rank');
 
   return {
     platform: 'gfg',
@@ -277,9 +291,10 @@ export async function inspectGfG(profileUrl) {
     avatarUrl: null,
     profileUrl: url,
     metrics: [
-      { label: 'Coding Score', value: scoreMatch ? scoreMatch[1] : 'N/A' },
-      { label: 'Problems Solved', value: solvedMatch ? solvedMatch[1] : 'N/A' },
-      { label: 'POTD Streak', value: potdMatch ? `${potdMatch[1]}d` : 'N/A' },
+      { label: 'Coding Score', value: codingScore },
+      { label: 'Problems Solved', value: problemsSolved },
+      { label: 'POTD Streak', value: potdStreak !== null ? `${potdStreak}d` : 'N/A' },
+      ...(instituteRank ? [{ label: 'Institute Rank', value: `#${instituteRank}` }] : []),
     ],
     recentActivity: [],
     todaySignal: 0,

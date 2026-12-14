@@ -404,7 +404,7 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-      <div className="clean-panel max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-6">
+      <div className="clean-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl p-6">
         <div className="flex items-center justify-between">
           <h3 className="font-anime text-lg font-bold text-white">
             Settings & Optional API Keys
@@ -556,49 +556,58 @@ export function SettingsModal({
           </div>
 
           {/* Holiday / Specific Date or Range Overrides */}
-          <div className="space-y-2 border-t border-slate-800 pt-3">
+          <div className="space-y-2.5 border-t border-slate-800 pt-3">
             <span className="block text-xs font-semibold text-slate-200">
               Holiday / Custom Date Overrides
             </span>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-              <input
-                type="text"
-                value={ovLabel}
-                onChange={(e) => setOvLabel(e.target.value)}
-                placeholder="Label (Holiday)"
-                className="col-span-2 rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white sm:col-span-1"
-              />
-              <input
-                type="date"
-                value={ovStart}
-                onChange={(e) => setOvStart(e.target.value)}
-                title="Start date"
-                className="rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white"
-              />
-              <input
-                type="date"
-                value={ovEnd}
-                onChange={(e) => setOvEnd(e.target.value)}
-                title="End date (optional)"
-                className="rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white"
-              />
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={ovMin}
-                onChange={(e) => setOvMin(e.target.value)}
-                title="Min checks"
-                className="rounded-lg border border-slate-700 bg-[#0d1117] px-2 py-1.5 text-xs text-white"
-              />
-              <button
-                type="button"
-                onClick={addOverride}
-                className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
-              >
-                + Add
-              </button>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <div className="sm:col-span-4">
+                <label className="mb-1 block text-[10px] text-slate-400">Label</label>
+                <input
+                  type="text"
+                  value={ovLabel}
+                  onChange={(e) => setOvLabel(e.target.value)}
+                  placeholder="e.g. Holiday / Exam"
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[10px] text-slate-400">From Date</label>
+                <input
+                  type="date"
+                  value={ovStart}
+                  onChange={(e) => setOvStart(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-[10px] text-slate-400">To Date (opt.)</label>
+                <input
+                  type="date"
+                  value={ovEnd}
+                  onChange={(e) => setOvEnd(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-[10px] text-slate-400">Min</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={ovMin}
+                  onChange={(e) => setOvMin(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={addOverride}
+              className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+            >
+              + Add Date Override
+            </button>
             {dateOverrides.length > 0 && (
               <div className="space-y-1">
                 {dateOverrides.map((ov) => (
