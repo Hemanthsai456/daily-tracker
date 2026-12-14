@@ -115,6 +115,11 @@ export async function inspectLeetCode(profileUrl) {
           totalActiveDays
           submissionCalendar
         }
+        badges {
+          id
+          displayName
+          creationDate
+        }
       }
       recentAcSubmissionList(username: $username, limit: 5) {
         title
@@ -154,6 +159,8 @@ export async function inspectLeetCode(profileUrl) {
     if (Number(sub.timestamp) >= todayStartSec) solvedToday += 1;
   }
 
+  const badges = user.badges || [];
+
   return {
     platform: 'leetcode',
     username: user.username,
@@ -164,13 +171,21 @@ export async function inspectLeetCode(profileUrl) {
       { label: 'Total Solved', value: getCount('All') },
       { label: 'Easy / Med / Hard', value: `${getCount('Easy')} / ${getCount('Medium')} / ${getCount('Hard')}` },
       { label: 'Streak', value: `${user.userCalendar?.streak ?? 0}d` },
+      { label: 'Badges', value: badges.length },
       { label: 'Global Rank', value: user.profile?.ranking ? `#${user.profile.ranking.toLocaleString()}` : 'N/A' },
     ],
-    recentActivity: recent.map((r) => ({
-      title: r.title,
-      subtitle: new Date(Number(r.timestamp) * 1000).toLocaleDateString(),
-      url: `https://leetcode.com/problems/${r.titleSlug}/`,
-    })),
+    recentActivity: [
+      ...badges.slice(0, 3).map((b) => ({
+        title: `🏅 Badge: ${b.displayName}`,
+        subtitle: b.creationDate || 'Earned',
+        url: `https://leetcode.com/u/${user.username}/`,
+      })),
+      ...recent.map((r) => ({
+        title: r.title,
+        subtitle: new Date(Number(r.timestamp) * 1000).toLocaleDateString(),
+        url: `https://leetcode.com/problems/${r.titleSlug}/`,
+      })),
+    ],
     todaySignal: solvedToday,
     fetchedAt: new Date().toISOString(),
   };
@@ -280,9 +295,10 @@ export async function inspectHackerRank(profileUrl) {
   if (!username) throw new Error('Could not extract HackerRank username from URL');
 
   const headers = { 'User-Agent': USER_AGENT, Accept: 'application/json' };
-  const [profRes, badgesRes] = await Promise.all([
+  const [profRes, badgesRes, certsRes] = await Promise.all([
     fetch(`https://www.hackerrank.com/rest/contests/master/hackers/${encodeURIComponent(username)}/profile`, { headers }),
     fetch(`https://www.hackerrank.com/rest/hackers/${encodeURIComponent(username)}/badges`, { headers }),
+    fetch(`https://www.hackerrank.com/community/v1/test_results/hacker_certificate?username=${encodeURIComponent(username)}`, { headers }).catch(() => null),
   ]);
 
   if (!profRes.ok) {
@@ -291,8 +307,10 @@ export async function inspectHackerRank(profileUrl) {
 
   const profJson = await profRes.json();
   const badgesJson = badgesRes.ok ? await badgesRes.json() : { models: [] };
+  const certsJson = certsRes && certsRes.ok ? await certsRes.json() : { data: [] };
   const model = profJson.model || {};
   const badges = Array.isArray(badgesJson.models) ? badgesJson.models : [];
+  const certs = Array.isArray(certsJson.data) ? certsJson.data : [];
 
   return {
     platform: 'hackerrank',
@@ -302,17 +320,25 @@ export async function inspectHackerRank(profileUrl) {
     profileUrl: `https://www.hackerrank.com/profile/${username}`,
     metrics: [
       { label: 'Badges Earned', value: badges.length },
+      { label: 'Certificates', value: certs.length },
       { label: 'Country', value: model.country || 'N/A' },
       {
         label: 'Top Track',
         value: badges[0] ? `${badges[0].badge_name} (${badges[0].stars}★)` : 'None yet',
       },
     ],
-    recentActivity: badges.slice(0, 5).map((b) => ({
-      title: `${b.badge_name} — ${b.stars}★`,
-      subtitle: `Solved: ${b.solved} | Points: ${b.current_points}`,
-      url: `https://www.hackerrank.com/profile/${username}`,
-    })),
+    recentActivity: [
+      ...certs.slice(0, 4).map((c) => ({
+        title: `📜 Cert: ${c.attributes?.certificate?.label || c.attributes?.certificate_id || 'Certificate'}`,
+        subtitle: c.attributes?.completed_at ? new Date(c.attributes.completed_at).toLocaleDateString() : 'Verified',
+        url: `https://www.hackerrank.com/certificates/${c.id}`,
+      })),
+      ...badges.slice(0, 5).map((b) => ({
+        title: `⭐ ${b.badge_name} — ${b.stars}★`,
+        subtitle: `Solved: ${b.solved} | Points: ${b.current_points}`,
+        url: `https://www.hackerrank.com/profile/${username}`,
+      })),
+    ],
     todaySignal: 0,
     fetchedAt: new Date().toISOString(),
   };
@@ -348,6 +374,81 @@ export async function inspectGenericProfile(profileUrl, platform = 'custom') {
   };
 }
 
+export async function inspectKaggle(profileUrl) {
+  const username = extractUsername(profileUrl, [/kaggle\.com\/([^/?#]+)/i]);
+  if (!username) throw new Error('Could not extract Kaggle username from URL');
+
+  const url = `https://www.kaggle.com/${encodeURIComponent(username)}`;
+  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+  if (!res.ok) throw new Error(`Kaggle returned ${res.status} for "${username}"`);
+
+  const html = await res.text();
+  const $ = cheerio.load(html);
+  const title = $('meta[property="og:title"]').attr('content') || username;
+  const image = $('meta[property="og:image"]').attr('content') || null;
+  const tierMatch = html.match(/"performanceTier":"([^"]+)"/i);
+  const followersMatch = html.match(/"followersCount":(\d+)/i);
+
+  return {
+    platform: 'kaggle',
+    username,
+    displayName: title.replace(/\s*\|\s*Kaggle.*/i, '').trim() || username,
+    avatarUrl: image,
+    profileUrl: url,
+    metrics: [
+      { label: 'Tier', value: tierMatch ? tierMatch[1] : 'Contributor' },
+      { label: 'Followers', value: followersMatch ? Number(followersMatch[1]) : 'N/A' },
+      { label: 'Status', value: 'Connected' },
+    ],
+    recentActivity: [],
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function inspectHuggingFace(profileUrl) {
+  const username = extractUsername(profileUrl, [/huggingface\.co\/([^/?#]+)/i]);
+  if (!username) throw new Error('Could not extract Hugging Face username from URL');
+
+  const headers = { 'User-Agent': USER_AGENT, Accept: 'application/json' };
+  const [modelsRes, datasetsRes, spacesRes] = await Promise.all([
+    fetch(`https://huggingface.co/api/models?author=${encodeURIComponent(username)}&limit=5`, { headers }),
+    fetch(`https://huggingface.co/api/datasets?author=${encodeURIComponent(username)}&limit=5`, { headers }),
+    fetch(`https://huggingface.co/api/spaces?author=${encodeURIComponent(username)}&limit=5`, { headers }),
+  ]);
+
+  const models = modelsRes.ok ? await modelsRes.json() : [];
+  const datasets = datasetsRes.ok ? await datasetsRes.json() : [];
+  const spaces = spacesRes.ok ? await spacesRes.json() : [];
+
+  return {
+    platform: 'huggingface',
+    username,
+    displayName: username,
+    avatarUrl: null,
+    profileUrl: `https://huggingface.co/${username}`,
+    metrics: [
+      { label: 'Models', value: Array.isArray(models) ? models.length : 0 },
+      { label: 'Datasets', value: Array.isArray(datasets) ? datasets.length : 0 },
+      { label: 'Spaces', value: Array.isArray(spaces) ? spaces.length : 0 },
+    ],
+    recentActivity: [
+      ...(Array.isArray(spaces) ? spaces : []).slice(0, 3).map((s) => ({
+        title: `🚀 Space: ${s.id}`,
+        subtitle: `♥ ${s.likes ?? 0}`,
+        url: `https://huggingface.co/spaces/${s.id}`,
+      })),
+      ...(Array.isArray(models) ? models : []).slice(0, 3).map((m) => ({
+        title: `🤖 Model: ${m.id}`,
+        subtitle: `↓ ${m.downloads ?? 0}`,
+        url: `https://huggingface.co/${m.id}`,
+      })),
+    ],
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 export async function inspectProfile(platform, profileUrl, options = {}) {
   switch (platform) {
     case 'github':
@@ -360,6 +461,10 @@ export async function inspectProfile(platform, profileUrl, options = {}) {
       return inspectGfG(profileUrl);
     case 'hackerrank':
       return inspectHackerRank(profileUrl);
+    case 'kaggle':
+      return inspectKaggle(profileUrl);
+    case 'huggingface':
+      return inspectHuggingFace(profileUrl);
     default:
       return inspectGenericProfile(profileUrl, platform);
   }

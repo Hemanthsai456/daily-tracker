@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  ExternalLink,
   Flame,
   Minus,
   Plus,
@@ -40,6 +41,7 @@ export default function QuestCard({
   const [editTarget, setEditTarget] = useState(item.target);
   const [editUnit, setEditUnit] = useState(item.unit || 'tasks');
   const [editNotes, setEditNotes] = useState(item.notes || '');
+  const [editChallengeUrl, setEditChallengeUrl] = useState(item.challengeUrl || '');
 
   const theme = COLOR_THEMES[color] || COLOR_THEMES.sky;
   const prog = getItemProgress(item);
@@ -56,6 +58,7 @@ export default function QuestCard({
       target: Math.max(1, Number(editTarget) || 1),
       unit: editUnit.trim() || 'tasks',
       notes: editNotes.trim(),
+      challengeUrl: editChallengeUrl.trim(),
     });
     setEditing(false);
   }
@@ -138,6 +141,13 @@ export default function QuestCard({
             placeholder="Notes (optional)"
             className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
           />
+          <input
+            type="text"
+            value={editChallengeUrl}
+            onChange={(e) => setEditChallengeUrl(e.target.value)}
+            placeholder="Quest / Challenge URL (optional)"
+            className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+          />
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -183,6 +193,17 @@ export default function QuestCard({
               </h3>
               {item.notes && (
                 <p className="mt-0.5 text-xs text-slate-400">{item.notes}</p>
+              )}
+              {item.challengeUrl && (
+                <a
+                  href={item.challengeUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline"
+                >
+                  <span>Open Challenge Link</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
               )}
             </div>
 
@@ -304,8 +325,10 @@ export default function QuestCard({
                         </span>
                       </button>
                       <button
+                        type="button"
                         onClick={() => onDeleteSubItem(item.id, sub.id)}
-                        className="opacity-0 transition group-hover:opacity-100 text-slate-500 hover:text-rose-400"
+                        title="Remove sub-thing"
+                        className="rounded p-1 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-400"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>

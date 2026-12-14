@@ -118,17 +118,22 @@ export function normalizeState(data) {
   const sections = data.sections.map((sec) => {
     if (sec.id === 'sec-gfg') {
       const nextItems = (sec.items || []).map((it) => {
-        if (it.id === 'item-gfg-60' && it.title.includes('60 Days') && !it.title.includes('160')) {
-          return {
-            ...it,
-            title: '160 Days DSA Challenge',
-            notes: 'Stay locked in for 160 days',
-            subItems: (it.subItems || []).map((s) =>
+        if (it.id === 'item-gfg-60') {
+          const updated = { ...it };
+          if (updated.title.includes('60 Days') && !updated.title.includes('160')) {
+            updated.title = '160 Days DSA Challenge';
+            updated.notes = 'Stay locked in for 160 days';
+            updated.subItems = (updated.subItems || []).map((s) =>
               s.title.includes('60-day')
                 ? { ...s, title: 'Complete today’s 160-day challenge problem' }
                 : s
-            ),
-          };
+            );
+          }
+          if (!updated.challengeUrl) {
+            updated.challengeUrl =
+              'https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources';
+          }
+          return updated;
         }
         return it;
       });
@@ -138,6 +143,22 @@ export function normalizeState(data) {
           ? '160 Days DSA Challenge & POTD'
           : sec.description,
         items: nextItems,
+      };
+    }
+    if (sec.id === 'sec-academic' && sec.name === 'Academic & AI/ML') {
+      return {
+        ...sec,
+        name: 'AI / ML & GenAI',
+        color: 'cyan',
+        items: (sec.items || []).map((it) =>
+          it.id === 'item-acad-main'
+            ? {
+                ...it,
+                title: 'AI / ML & GenAI Stack',
+                subItems: (it.subItems || []).filter((s) => s.id !== 'sub-ai-1'),
+              }
+            : it
+        ),
       };
     }
     if (sec.id === 'sec-leetcode' && Array.isArray(sec.items)) {
@@ -185,6 +206,38 @@ export function normalizeState(data) {
     }
     return sec;
   });
+
+  if (!sections.some((s) => s.id === 'sec-academics')) {
+    const idx = sections.findIndex((s) => s.id === 'sec-academic');
+    const academicsSec = {
+      id: 'sec-academics',
+      name: 'Academics',
+      platform: 'custom',
+      icon: 'BookOpen',
+      color: 'indigo',
+      profileUrl: '',
+      description: 'College / Academic subjects & coursework',
+      syncedStats: null,
+      lastSyncedAt: null,
+      items: [
+        {
+          id: 'item-academics-main',
+          title: 'Academic Subjects',
+          frequency: 'daily',
+          target: 1,
+          unit: 'sessions',
+          notes: 'Daily academic study & lectures',
+          completedDates: {},
+          streak: 0,
+          totalCompleted: 0,
+          subItems: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    };
+    if (idx >= 0) sections.splice(idx, 0, academicsSec);
+    else sections.push(academicsSec);
+  }
 
   if (!sections.some((s) => s.id === 'sec-exercise')) {
     sections.push({

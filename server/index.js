@@ -138,6 +138,53 @@ function migrateDb(db) {
       }
       changed = true;
     }
+    if (gfgItem && !gfgItem.challengeUrl) {
+      gfgItem.challengeUrl = 'https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources';
+      changed = true;
+    }
+  }
+  const acadSec = db.sections?.find((s) => s.id === 'sec-academic');
+  if (acadSec && acadSec.name === 'Academic & AI/ML') {
+    acadSec.name = 'AI / ML & GenAI';
+    acadSec.color = 'cyan';
+    const mainItem = acadSec.items?.find((it) => it.id === 'item-acad-main');
+    if (mainItem) {
+      mainItem.title = 'AI / ML & GenAI Stack';
+      mainItem.subItems = (mainItem.subItems || []).filter((s) => s.id !== 'sub-ai-1');
+    }
+    changed = true;
+  }
+  if (db.sections && !db.sections.some((s) => s.id === 'sec-academics')) {
+    changed = true;
+    const idx = db.sections.findIndex((s) => s.id === 'sec-academic');
+    const academicsSec = {
+      id: 'sec-academics',
+      name: 'Academics',
+      platform: 'custom',
+      icon: 'BookOpen',
+      color: 'indigo',
+      profileUrl: '',
+      description: 'College / Academic subjects & coursework',
+      syncedStats: null,
+      lastSyncedAt: null,
+      items: [
+        {
+          id: 'item-academics-main',
+          title: 'Academic Subjects',
+          frequency: 'daily',
+          target: 1,
+          unit: 'sessions',
+          notes: 'Daily academic study & lectures',
+          completedDates: {},
+          streak: 0,
+          totalCompleted: 0,
+          subItems: [],
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    };
+    if (idx >= 0) db.sections.splice(idx, 0, academicsSec);
+    else db.sections.push(academicsSec);
   }
   if (db.sections && !db.sections.some((s) => s.id === 'sec-exercise')) {
     changed = true;

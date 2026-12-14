@@ -84,6 +84,7 @@ export default function MaiSenseiDrawer({
           complete: p.isComplete,
           totalDaysLogged: Object.values(it.completedDates || {}).filter((v) => v > 0).length,
           notes: it.notes || '',
+          challengeUrl: it.challengeUrl || null,
           streakDays: calculateStreak(it.completedDates),
           subItemsDone: (it.subItems || []).filter((s) => s.done).map((s) => s.title),
           subItemsPending: (it.subItems || []).filter((s) => !s.done).map((s) => s.title),

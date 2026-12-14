@@ -52,6 +52,7 @@ export default function App() {
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
   const dirtyRef = useRef(false);
+  const autoSyncedRef = useRef(false);
 
   function updateTrackerState(updater) {
     dirtyRef.current = true;
@@ -198,6 +199,40 @@ export default function App() {
     }, 30000);
     return () => clearInterval(id);
   }, [state]);
+
+  // Automatic background sync for all sections with a linked profileUrl (max once per 15 min)
+  useEffect(() => {
+    if (!state || !authToken || autoSyncedRef.current) return;
+    autoSyncedRef.current = true;
+    const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
+    const toSync = (state.sections || []).filter(
+      (s) =>
+        s.profileUrl &&
+        (!s.lastSyncedAt || new Date(s.lastSyncedAt).getTime() < fifteenMinAgo)
+    );
+    if (toSync.length === 0) return;
+
+    Promise.allSettled(
+      toSync.map(async (sec) => {
+        const res = await fetch(apiUrl('/api/inspect-profile'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            platform: sec.platform || 'custom',
+            profileUrl: sec.profileUrl,
+            githubToken: state.settings?.githubToken || '',
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.ok && data.stats) {
+          handleSyncComplete(sec.id, data.stats);
+        }
+      })
+    );
+  }, [state?.sections?.length, authToken]);
 
   if (!authToken) {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
