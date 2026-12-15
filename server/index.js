@@ -223,9 +223,6 @@ function migrateDb(db) {
 }
 
 const REDIS_KEY = 'mai-tracker:db';
-const GIST_FILENAME = 'mai-tracker-db.json';
-const GIST_DESCRIPTION = 'mai-daily-tracker-db';
-let cachedGistId = process.env.GIST_DB_ID || null;
 let lastPersistenceMode = IS_SERVERLESS ? 'ephemeral-tmp' : 'local-file';
 let lastPersistenceError = '';
 
@@ -262,41 +259,6 @@ async function redisSetJson(cfg, key, value) {
   if (!res.ok) throw new Error(`Redis write failed (${res.status})`);
 }
 
-async function findOrCreateGist(token) {
-  if (cachedGistId) return cachedGistId;
-  const headers = {
-    Accept: 'application/vnd.github+json',
-    Authorization: `Bearer ${token}`,
-    'User-Agent': 'mai-daily-tracker',
-  };
-  const listRes = await fetch('https://api.github.com/gists?per_page=30', { headers });
-  if (listRes.ok) {
-    const gists = await listRes.json();
-    const found = Array.isArray(gists)
-      ? gists.find((g) => g.description === GIST_DESCRIPTION && g.files?.[GIST_FILENAME])
-      : null;
-    if (found) {
-      cachedGistId = found.id;
-      return cachedGistId;
-    }
-  }
-  const initial = createDefaultState();
-  initial.profile.hunterName = ADMIN_USERNAME;
-  const createRes = await fetch('https://api.github.com/gists', {
-    method: 'POST',
-    headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      description: GIST_DESCRIPTION,
-      public: false,
-      files: { [GIST_FILENAME]: { content: JSON.stringify(initial, null, 2) } },
-    }),
-  });
-  if (!createRes.ok) throw new Error(`Gist create failed (${createRes.status})`);
-  const created = await createRes.json();
-  cachedGistId = created.id;
-  return cachedGistId;
-}
-
 async function readDb() {
   if (IS_SERVERLESS) {
     const redis = getRedisConfig();
@@ -310,33 +272,6 @@ async function readDb() {
           if (changed) await redisSetJson(redis, REDIS_KEY, db);
           return db;
         }
-        // First-time Redis init: migrate from existing Gist if available, else default
-        const token = getEnvToken('GITHUB_TOKEN');
-        if (token) {
-          try {
-            const gistId = await findOrCreateGist(token);
-            const gRes = await fetch(`https://api.github.com/gists/${gistId}`, {
-              headers: {
-                Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${token}`,
-                'User-Agent': 'mai-daily-tracker',
-              },
-            });
-            if (gRes.ok) {
-              const gist = await gRes.json();
-              const content = gist.files?.[GIST_FILENAME]?.content;
-              if (content) {
-                const { db } = migrateDb(JSON.parse(content));
-                await redisSetJson(redis, REDIS_KEY, db);
-                lastPersistenceMode = 'redis';
-                lastPersistenceError = '';
-                return db;
-              }
-            }
-          } catch {
-            // Fall through to default state
-          }
-        }
         const initial = createDefaultState();
         initial.profile.hunterName = ADMIN_USERNAME;
         await redisSetJson(redis, REDIS_KEY, initial);
@@ -346,37 +281,8 @@ async function readDb() {
       } catch (err) {
         lastPersistenceError = err.message;
       }
-    }
-
-    const token = getEnvToken('GITHUB_TOKEN');
-    if (token) {
-      try {
-        const gistId = await findOrCreateGist(token);
-        const res = await fetch(`https://api.github.com/gists/${gistId}`, {
-          headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${token}`,
-            'User-Agent': 'mai-daily-tracker',
-          },
-        });
-        if (res.ok) {
-          const gist = await res.json();
-          const content = gist.files?.[GIST_FILENAME]?.content;
-          if (content) {
-            lastPersistenceMode = 'gist';
-            lastPersistenceError = '';
-            const { db, changed } = migrateDb(JSON.parse(content));
-            if (changed) await writeDb(db);
-            return db;
-          }
-        } else {
-          lastPersistenceError = `Gist read failed (${res.status})`;
-        }
-      } catch (err) {
-        lastPersistenceError = err.message;
-      }
     } else {
-      lastPersistenceError = 'GITHUB_TOKEN not set in Vercel environment variables';
+      lastPersistenceError = 'Upstash Redis env vars not configured';
     }
     lastPersistenceMode = 'ephemeral-tmp';
     const tmpFile = '/tmp/tracker-db.json';
@@ -425,39 +331,10 @@ async function writeDb(state) {
         lastPersistenceMode = 'ephemeral-tmp';
         lastPersistenceError = err.message;
       }
-    }
-
-    const token = getEnvToken('GITHUB_TOKEN');
-    if (token) {
-      try {
-        const gistId = await findOrCreateGist(token);
-        const res = await fetch(`https://api.github.com/gists/${gistId}`, {
-          method: 'PATCH',
-          headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-            'User-Agent': 'mai-daily-tracker',
-          },
-          body: JSON.stringify({
-            files: { [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) } },
-          }),
-        });
-        if (res.ok) {
-          lastPersistenceMode = 'gist';
-          lastPersistenceError = '';
-        } else {
-          lastPersistenceMode = 'ephemeral-tmp';
-          lastPersistenceError = `Gist write failed (${res.status})`;
-        }
-      } catch (err) {
-        lastPersistenceMode = 'ephemeral-tmp';
-        lastPersistenceError = err.message;
-      }
     } else {
-      lastPersistenceMode = 'ephemeral-tmp';
-      lastPersistenceError = 'GITHUB_TOKEN not set in Vercel environment variables';
+      lastPersistenceError = 'Upstash Redis env vars not configured';
     }
+    lastPersistenceMode = 'ephemeral-tmp';
     await fs.writeFile('/tmp/tracker-db.json', JSON.stringify(state, null, 2), 'utf-8').catch(() => {});
     return;
   }
@@ -473,7 +350,6 @@ app.get('/api/health', (_req, res) => {
     isServerless: IS_SERVERLESS,
     persistenceMode: lastPersistenceMode,
     persistenceError: lastPersistenceError,
-    hasEnvGithubToken: Boolean(process.env.GITHUB_TOKEN),
     hasEnvGeminiKey: Boolean(process.env.GEMINI_API_KEY),
   });
 });
@@ -525,13 +401,12 @@ app.post('/api/reset', requireAuth, async (_req, res) => {
 });
 
 app.post('/api/inspect-profile', requireAuth, async (req, res) => {
-  const { platform, profileUrl, githubToken } = req.body || {};
+  const { platform, profileUrl } = req.body || {};
   if (!profileUrl) {
     return res.status(400).json({ error: 'Profile URL is required' });
   }
   try {
-    const token = githubToken || process.env.GITHUB_TOKEN || '';
-    const stats = await inspectProfile(platform, profileUrl, { githubToken: token });
+    const stats = await inspectProfile(platform, profileUrl);
     res.json({ ok: true, stats });
   } catch (err) {
     res.status(422).json({ ok: false, error: err.message || 'Failed to inspect profile' });

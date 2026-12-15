@@ -7,6 +7,7 @@ import DashboardView from './components/DashboardView';
 import CheckInView from './components/CheckInView';
 import QuestCard from './components/QuestCard';
 import ProfileSyncPanel from './components/ProfileSyncPanel';
+import ProfileModal from './components/ProfileModal';
 import RemindersView from './components/RemindersView';
 import MaiSenseiDrawer from './components/MaiSenseiDrawer';
 import {
@@ -47,6 +48,7 @@ export default function App() {
   const [addSectionOpen, setAddSectionOpen] = useState(false);
   const [addQuestOpen, setAddQuestOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [maiOpen, setMaiOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [persistenceWarning, setPersistenceWarning] = useState('');
@@ -112,11 +114,8 @@ export default function App() {
 
         if (healthRes && healthRes.ok) {
           const h = await healthRes.json();
-          if (h.isServerless && h.persistenceMode === 'ephemeral-tmp') {
-            setPersistenceWarning(
-              h.persistenceError ||
-                'Add GITHUB_TOKEN (with Gist Read/Write) in Vercel Environment Variables so data survives deployments.'
-            );
+          if (h.isServerless && h.persistenceMode === 'ephemeral-tmp' && h.persistenceError && !h.persistenceError.includes('GITHUB_TOKEN')) {
+            setPersistenceWarning(h.persistenceError);
           } else {
             setPersistenceWarning('');
           }
@@ -225,7 +224,6 @@ export default function App() {
           body: JSON.stringify({
             platform: sec.platform || 'custom',
             profileUrl: sec.profileUrl,
-            githubToken: state.settings?.githubToken || '',
           }),
         });
         const data = await res.json();
@@ -304,7 +302,7 @@ export default function App() {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES),
+          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES, prev.profile?.startDate),
         },
         sections: nextSections,
       };
@@ -344,7 +342,7 @@ export default function App() {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES),
+          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES, prev.profile?.startDate),
         },
         sections: nextSections,
       };
@@ -383,7 +381,7 @@ export default function App() {
         ...prev,
         profile: {
           ...prev.profile,
-          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES),
+          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES, prev.profile?.startDate),
         },
         sections: nextSections,
       };
@@ -566,44 +564,22 @@ export default function App() {
   }
 
   function handleSyncComplete(sectionId, stats) {
-    const today = getTodayKey();
     updateTrackerState((prev) => ({
       ...prev,
-      sections: prev.sections.map((sec) => {
-        if (sec.id !== sectionId) return sec;
-        let updatedItems = sec.items;
-        if (stats.todaySignal > 0 && Array.isArray(sec.items)) {
-          let applied = false;
-          updatedItems = sec.items.map((it) => {
-            if (!applied && it.frequency === 'daily') {
-              applied = true;
-              const current = it.completedDates?.[today] || 0;
-              if (stats.todaySignal > current) {
-                return {
-                  ...it,
-                  completedDates: { ...it.completedDates, [today]: stats.todaySignal },
-                };
-              }
+      sections: prev.sections.map((sec) =>
+        sec.id !== sectionId
+          ? sec
+          : {
+              ...sec,
+              syncedStats: stats,
+              lastSyncedAt: new Date().toISOString(),
             }
-            return it;
-          });
-        }
-        return {
-          ...sec,
-          syncedStats: stats,
-          lastSyncedAt: new Date().toISOString(),
-          items: updatedItems,
-        };
-      }),
+      ),
     }));
-    showToast(
-      stats.todaySignal > 0
-        ? `Synced! Auto-logged ${stats.todaySignal} today.`
-        : 'Profile stats synced!'
-    );
+    showToast('Profile stats synced!');
   }
 
-  function handleSaveSettings({ hunterName, githubToken, geminiApiKey, rules }) {
+  function handleSaveSettings({ hunterName, geminiApiKey, rules }) {
     updateTrackerState((prev) => {
       const nextRules = rules || prev.rules || DEFAULT_RULES;
       return {
@@ -611,9 +587,9 @@ export default function App() {
         profile: {
           ...prev.profile,
           hunterName: hunterName || 'Hemanth',
-          xp: recomputeTotalXp(prev.sections, nextRules),
+          xp: recomputeTotalXp(prev.sections, nextRules, prev.profile?.startDate),
         },
-        settings: { ...prev.settings, githubToken, geminiApiKey },
+        settings: { ...prev.settings, geminiApiKey },
         rules: nextRules,
       };
     });
@@ -680,6 +656,7 @@ export default function App() {
         onOpenAddSection={() => setAddSectionOpen(true)}
         onDeleteSection={handleDeleteSection}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenProfile={() => setProfileOpen(true)}
         onLogout={handleLogout}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
@@ -801,7 +778,6 @@ export default function App() {
               <ProfileSyncPanel
                 section={activeSection}
                 authToken={authToken}
-                githubToken={state.settings?.githubToken}
                 onSaveProfileUrl={handleSaveProfileUrl}
                 onSyncComplete={handleSyncComplete}
               />
@@ -892,6 +868,12 @@ export default function App() {
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onResetDefaults={handleResetDefaults}
+      />
+
+      <ProfileModal
+        open={profileOpen}
+        state={state}
+        onClose={() => setProfileOpen(false)}
       />
 
       <MaiSenseiDrawer

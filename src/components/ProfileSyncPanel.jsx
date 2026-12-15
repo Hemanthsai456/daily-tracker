@@ -22,7 +22,6 @@ const PLATFORM_PLACEHOLDERS = {
 export default function ProfileSyncPanel({
   section,
   authToken,
-  githubToken,
   onSaveProfileUrl,
   onSyncComplete,
 }) {
@@ -55,7 +54,6 @@ export default function ProfileSyncPanel({
         body: JSON.stringify({
           platform: section.platform || 'custom',
           profileUrl: trimmed,
-          githubToken,
         }),
       });
       const data = await res.json();

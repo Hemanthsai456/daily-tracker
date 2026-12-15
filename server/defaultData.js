@@ -29,6 +29,9 @@ export function createDefaultState() {
       xpPerCheck: 4,
       xpBelowMin: 2,
       strictAfterLowDays: 5,
+      missedDayPenalty1: 10,
+      missedDayPenalty2Plus: 15,
+      pauseNegativeXp: false,
       dayTargets: {
         mon: 5,
         tue: 5,

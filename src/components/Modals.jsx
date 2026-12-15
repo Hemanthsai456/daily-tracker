@@ -328,13 +328,21 @@ export function SettingsModal({
   onResetDefaults,
 }) {
   const [hunterName, setHunterName] = useState(state.profile?.hunterName || 'Hemanth');
-  const [githubToken, setGithubToken] = useState(state.settings?.githubToken || '');
   const [geminiApiKey, setGeminiApiKey] = useState(state.settings?.geminiApiKey || '');
   const [minDailyChecks, setMinDailyChecks] = useState(state.rules?.minDailyChecks ?? 5);
   const [xpBelowMin, setXpBelowMin] = useState(state.rules?.xpBelowMin ?? 2);
   const [xpPerCheck, setXpPerCheck] = useState(state.rules?.xpPerCheck ?? 4);
   const [strictAfterLowDays, setStrictAfterLowDays] = useState(
     state.rules?.strictAfterLowDays ?? 5
+  );
+  const [missedDayPenalty1, setMissedDayPenalty1] = useState(
+    state.rules?.missedDayPenalty1 ?? 10
+  );
+  const [missedDayPenalty2Plus, setMissedDayPenalty2Plus] = useState(
+    state.rules?.missedDayPenalty2Plus ?? 15
+  );
+  const [pauseNegativeXp, setPauseNegativeXp] = useState(
+    Boolean(state.rules?.pauseNegativeXp)
   );
   const [dayTargets, setDayTargets] = useState(
     state.rules?.dayTargets || {
@@ -388,13 +396,15 @@ export function SettingsModal({
     e.preventDefault();
     onSaveSettings({
       hunterName,
-      githubToken,
       geminiApiKey,
       rules: {
         minDailyChecks: Math.max(1, Number(minDailyChecks) || 5),
         xpBelowMin: Math.max(0, Number(xpBelowMin) || 2),
         xpPerCheck: Math.max(1, Number(xpPerCheck) || 4),
         strictAfterLowDays: Math.max(1, Number(strictAfterLowDays) || 5),
+        missedDayPenalty1: Math.max(0, Number(missedDayPenalty1) || 10),
+        missedDayPenalty2Plus: Math.max(0, Number(missedDayPenalty2Plus) || 15),
+        pauseNegativeXp,
         dayTargets,
         dateOverrides,
       },
@@ -422,19 +432,6 @@ export function SettingsModal({
               value={hunterName}
               onChange={(e) => setHunterName(e.target.value)}
               className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-sm text-white"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs text-slate-300">
-              GitHub Token (Optional — higher API rate limit)
-            </label>
-            <input
-              type="password"
-              value={githubToken}
-              onChange={(e) => setGithubToken(e.target.value)}
-              placeholder="ghp_... (or set GITHUB_TOKEN in .env)"
-              className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white"
             />
           </div>
 
@@ -495,6 +492,52 @@ export function SettingsModal({
                 onChange={(e) => setStrictAfterLowDays(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
               />
+            </div>
+          </div>
+
+          {/* Negative XP & Pause Settings */}
+          <div className="space-y-2.5 border-t border-slate-800 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-200">
+                Missed Day Negative XP
+              </span>
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1 text-[11px] text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={pauseNegativeXp}
+                  onChange={(e) => setPauseNegativeXp(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-amber-400"
+                />
+                <span>Pause Negative XP (Exams / Out of Station)</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  1st Missed Day (-XP)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={missedDayPenalty1}
+                  onChange={(e) => setMissedDayPenalty1(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">
+                  2+ Consecutive Missed Days (-XP/day)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={missedDayPenalty2Plus}
+                  onChange={(e) => setMissedDayPenalty2Plus(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-[#0d1117] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
             </div>
           </div>
 

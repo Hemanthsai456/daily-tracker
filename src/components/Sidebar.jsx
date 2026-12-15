@@ -21,6 +21,7 @@ export default function Sidebar({
   onOpenAddSection,
   onDeleteSection,
   onOpenSettings,
+  onOpenProfile,
   onLogout,
   collapsed,
   onToggleCollapse,
@@ -46,9 +47,15 @@ export default function Sidebar({
         {/* Brand & Collapse Toggle */}
         <div className="border-b border-slate-800/80 p-3">
           <div className="flex items-center justify-between gap-2">
-            <div className={`flex items-center gap-2.5 ${collapsed ? 'lg:mx-auto' : ''}`}>
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              title="Click to view Ranks, Levels & XP breakdown"
+              className={`flex items-center gap-2.5 text-left transition hover:opacity-85 ${
+                collapsed ? 'lg:mx-auto' : ''
+              }`}
+            >
               <div
-                title="Mai Tracker"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/15 text-sky-400"
               >
                 <Sparkles className="h-4 w-4" />
@@ -63,7 +70,7 @@ export default function Sidebar({
                   </p>
                 </div>
               )}
-            </div>
+            </button>
 
             <button
               onClick={onToggleCollapse}
@@ -86,18 +93,34 @@ export default function Sidebar({
           </div>
 
           {!collapsed && (
-            <div className="mt-3">
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              title="Click to view Ranks, Levels & XP breakdown"
+              className="mt-3 block w-full text-left transition hover:opacity-90"
+            >
               <div className="mb-1 flex justify-between font-mono-num text-[10px] text-slate-400">
-                <span>LV. {rank.level}</span>
-                <span>{rank.xpInLevel}/{rank.xpForLevel} XP</span>
+                <span className={rank.level <= 0 ? 'text-rose-400 font-semibold' : ''}>
+                  LV. {rank.level}
+                </span>
+                <span className={rank.totalXp < 0 ? 'text-rose-400 font-semibold' : ''}>
+                  {rank.xpInLevel}/{rank.xpForLevel} XP
+                </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
-                  className="h-full rounded-full bg-sky-400 transition-all duration-500"
-                  style={{ width: `${Math.round((rank.xpInLevel / rank.xpForLevel) * 100)}%` }}
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    rank.totalXp < 0 ? 'bg-rose-500' : 'bg-sky-400'
+                  }`}
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, Math.round((rank.xpInLevel / rank.xpForLevel) * 100))
+                    )}%`,
+                  }}
                 />
               </div>
-            </div>
+            </button>
           )}
         </div>
 

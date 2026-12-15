@@ -272,11 +272,12 @@ export function normalizeState(data) {
   }
 
   const rules = data.rules || DEFAULT_RULES;
+  const startDate = data.profile?.startDate || '2026-12-14';
   return {
     ...data,
     profile: {
       ...data.profile,
-      xp: recomputeTotalXp(sections, rules),
+      xp: recomputeTotalXp(sections, rules, startDate),
     },
     sections,
     maiChat: data.maiChat || {
@@ -300,6 +301,9 @@ export const DEFAULT_RULES = {
   xpPerCheck: 4,
   xpBelowMin: 2,
   strictAfterLowDays: 5,
+  missedDayPenalty1: 10,
+  missedDayPenalty2Plus: 15,
+  pauseNegativeXp: false,
   dayTargets: {
     mon: 5,
     tue: 5,
@@ -348,7 +352,19 @@ export const RANK_TIERS = [
   { rank: 'S-Rank', title: 'Shadow Monarch', levels: 30, xpPerLevel: 400, color: 'text-cyan-300 border-cyan-400/50 bg-cyan-500/15' },
 ];
 
-export function recomputeTotalXp(sections = [], rules = DEFAULT_RULES) {
+export function getXpBreakdown(
+  sections = [],
+  rules = DEFAULT_RULES,
+  startDate = '2026-12-14'
+) {
+  const r = rules || DEFAULT_RULES;
+  const xpNormal = Number(r.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
+  const xpBelow = Number(r.xpBelowMin) ?? DEFAULT_RULES.xpBelowMin;
+  const penalty1 = Number(r.missedDayPenalty1) ?? 10;
+  const penalty2Plus = Number(r.missedDayPenalty2Plus) ?? 15;
+  const paused = Boolean(r.pauseNegativeXp);
+
+  const todayKey = getTodayKey();
   const dateSet = new Set();
   for (const sec of sections) {
     for (const it of sec.items || []) {
@@ -357,19 +373,76 @@ export function recomputeTotalXp(sections = [], rules = DEFAULT_RULES) {
       }
     }
   }
-  const xpNormal = Number(rules?.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
-  const xpBelow = Number(rules?.xpBelowMin) || DEFAULT_RULES.xpBelowMin;
-  let total = 0;
+
+  let earnedXp = 0;
   for (const dateKey of dateSet) {
     const checks = getChecksForDate(sections, dateKey);
-    const minChecks = getMinChecksForDate(rules, dateKey);
-    total += checks < minChecks ? checks * xpBelow : checks * xpNormal;
+    const minChecks = getMinChecksForDate(r, dateKey);
+    earnedXp += checks < minChecks ? checks * xpBelow : checks * xpNormal;
   }
-  return total;
+
+  let penaltyXp = 0;
+  const missedDays = [];
+  if (!paused && startDate && startDate < todayKey) {
+    const [sy, sm, sd] = startDate.split('-').map(Number);
+    const [ty, tm, td] = todayKey.split('-').map(Number);
+    const cursor = new Date(sy, sm - 1, sd);
+    const todayDate = new Date(ty, tm - 1, td);
+    let consecutiveMissed = 0;
+
+    while (cursor < todayDate) {
+      const key = formatDateKey(cursor);
+      const checks = getChecksForDate(sections, key);
+      if (checks === 0) {
+        consecutiveMissed += 1;
+        const pen = consecutiveMissed >= 2 ? penalty2Plus : penalty1;
+        penaltyXp += pen;
+        missedDays.push({ date: key, penalty: pen, streakDay: consecutiveMissed });
+      } else {
+        consecutiveMissed = 0;
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  }
+
+  return {
+    earnedXp,
+    penaltyXp,
+    totalXp: earnedXp - penaltyXp,
+    missedDays,
+    paused,
+  };
+}
+
+export function recomputeTotalXp(
+  sections = [],
+  rules = DEFAULT_RULES,
+  startDate = '2026-12-14'
+) {
+  return getXpBreakdown(sections, rules, startDate).totalXp;
 }
 
 export function getRankInfo(totalXp = 0) {
-  let remaining = Math.max(0, totalXp);
+  if (totalXp < 0) {
+    const baseXpPerLevel = RANK_TIERS[0].xpPerLevel; // 120
+    const level = Math.floor(totalXp / baseXpPerLevel) + 1; // 0 for -1..-120, -1 for -121..-240
+    const xpInLevel = totalXp - (level - 1) * baseXpPerLevel;
+    return {
+      rank: 'F-Rank (Debt)',
+      title: 'XP Deficit',
+      color: 'text-rose-300 border-rose-500/50 bg-rose-500/15',
+      level,
+      levelInRank: level,
+      levelsInRank: RANK_TIERS[0].levels,
+      xpInLevel,
+      xpForLevel: baseXpPerLevel,
+      rankProgressPct: 0,
+      nextRank: 'F-Rank',
+      totalXp,
+    };
+  }
+
+  let remaining = totalXp;
   let globalLevel = 1;
 
   for (let i = 0; i < RANK_TIERS.length; i++) {
