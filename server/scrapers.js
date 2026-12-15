@@ -121,6 +121,12 @@ export async function inspectLeetCode(profileUrl) {
           creationDate
         }
       }
+      userContestRanking(username: $username) {
+        attendedContestsCount
+        rating
+        globalRanking
+        topPercentage
+      }
       recentAcSubmissionList(username: $username, limit: 5) {
         title
         titleSlug
@@ -160,6 +166,11 @@ export async function inspectLeetCode(profileUrl) {
   }
 
   const badges = user.badges || [];
+  const contest = json?.data?.userContestRanking;
+  const contestRating =
+    contest && contest.rating
+      ? `${Math.round(contest.rating)}${contest.topPercentage ? ` (Top ${contest.topPercentage}%)` : ''}`
+      : 'Unrated';
 
   return {
     platform: 'leetcode',
@@ -170,6 +181,8 @@ export async function inspectLeetCode(profileUrl) {
     metrics: [
       { label: 'Total Solved', value: getCount('All') },
       { label: 'Easy / Med / Hard', value: `${getCount('Easy')} / ${getCount('Medium')} / ${getCount('Hard')}` },
+      { label: 'Contest Rating', value: contestRating },
+      { label: 'Contests', value: contest?.attendedContestsCount ?? 0 },
       { label: 'Streak', value: `${user.userCalendar?.streak ?? 0}d` },
       { label: 'Badges', value: badges.length },
       { label: 'Global Rank', value: user.profile?.ranking ? `#${user.profile.ranking.toLocaleString()}` : 'N/A' },
@@ -464,7 +477,41 @@ export async function inspectHuggingFace(profileUrl) {
   };
 }
 
+export async function inspectCodeforces(profileUrl) {
+  const username = extractUsername(profileUrl, [/codeforces\.com\/profile\/([^/?#]+)/i]);
+  if (!username) throw new Error('Could not extract Codeforces handle from URL');
+
+  const res = await fetch(
+    `https://codeforces.com/api/user.info?handles=${encodeURIComponent(username)}`,
+    { headers: { 'User-Agent': USER_AGENT } }
+  );
+  if (!res.ok) throw new Error(`Codeforces API returned ${res.status}`);
+  const data = await res.json();
+  const u = data?.result?.[0];
+  if (!u) throw new Error(`Codeforces user "${username}" not found`);
+
+  return {
+    platform: 'codeforces',
+    username: u.handle,
+    displayName: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.handle,
+    avatarUrl: u.titlePhoto || null,
+    profileUrl: `https://codeforces.com/profile/${u.handle}`,
+    metrics: [
+      { label: 'Contest Rating', value: u.rating ?? 'Unrated' },
+      { label: 'Max Rating', value: u.maxRating ?? 'N/A' },
+      { label: 'Rank', value: u.rank || 'Unrated' },
+    ],
+    recentActivity: [],
+    todaySignal: 0,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 export async function inspectProfile(platform, profileUrl, options = {}) {
+  const urlLower = (profileUrl || '').toLowerCase();
+  if (platform === 'codeforces' || urlLower.includes('codeforces.com/')) {
+    return inspectCodeforces(profileUrl);
+  }
   switch (platform) {
     case 'github':
       return inspectGitHub(profileUrl, options.githubToken);
