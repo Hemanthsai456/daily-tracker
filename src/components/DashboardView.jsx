@@ -1,4 +1,4 @@
-import { CheckCircle2, Flame, MessageSquare, Plus, Sparkles, Target } from 'lucide-react';
+import { CheckCircle2, Flame, MessageSquare, Plus, RefreshCw, Sparkles, Target } from 'lucide-react';
 import {
   COLOR_THEMES,
   DEFAULT_RULES,
@@ -16,6 +16,8 @@ export default function DashboardView({
   onSelectSection,
   onIncrementItem,
   onOpenReminders,
+  onSyncAll,
+  syncingAll,
 }) {
   const allItems = state.sections.flatMap((sec) =>
     (sec.items || []).map((it) => ({ ...it, section: sec }))
@@ -36,6 +38,7 @@ export default function DashboardView({
   const rules = state.rules || DEFAULT_RULES;
   const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
   const todayMinChecks = getMinChecksForDate(rules, getTodayKey());
+  const linkedCount = (state.sections || []).filter((s) => Boolean(s.profileUrl)).length;
 
   const bannerStyle =
     mai.mood === 'strict'
@@ -77,6 +80,20 @@ export default function DashboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs">
+          <button
+            type="button"
+            onClick={onSyncAll}
+            disabled={syncingAll || linkedCount === 0}
+            title={
+              linkedCount > 0
+                ? `Sync all ${linkedCount} linked profile(s)`
+                : 'Add a profile URL in any section to enable Sync All'
+            }
+            className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:border-sky-500/50 hover:text-white disabled:opacity-40"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+            <span>{syncingAll ? 'Syncing...' : `Sync All (${linkedCount})`}</span>
+          </button>
           <div className="flex items-center gap-1.5 text-slate-300">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
             <span className="font-mono-num font-semibold text-white">

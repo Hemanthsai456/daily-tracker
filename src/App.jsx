@@ -50,6 +50,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [maiOpen, setMaiOpen] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
   const [toast, setToast] = useState('');
   const [persistenceWarning, setPersistenceWarning] = useState('');
 
@@ -201,37 +202,61 @@ export default function App() {
     return () => clearInterval(id);
   }, [state]);
 
-  // Automatic background sync for all sections with a linked profileUrl (max once per 15 min)
-  useEffect(() => {
-    if (!state || !authToken || autoSyncedRef.current) return;
-    autoSyncedRef.current = true;
-    const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
-    const toSync = (state.sections || []).filter(
-      (s) =>
-        s.profileUrl &&
-        (!s.lastSyncedAt || new Date(s.lastSyncedAt).getTime() < fifteenMinAgo)
-    );
-    if (toSync.length === 0) return;
+  async function syncAllProfiles({ silent = false } = {}) {
+    if (!state || !authToken || syncingAll) return;
+    const toSync = (state.sections || []).filter((s) => Boolean(s.profileUrl));
+    if (toSync.length === 0) {
+      if (!silent) showToast('No profile URLs linked yet');
+      return;
+    }
+    setSyncingAll(true);
+    let okCount = 0;
+    try {
+      await Promise.allSettled(
+        toSync.map(async (sec) => {
+          const res = await fetch(apiUrl('/api/inspect-profile'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+              platform: sec.platform || 'custom',
+              profileUrl: sec.profileUrl,
+            }),
+          });
+          const data = await res.json();
+          if (res.ok && data.ok && data.stats) {
+            okCount += 1;
+            handleSyncComplete(sec.id, data.stats, { quiet: true });
+          }
+        })
+      );
+      if (!silent) {
+        showToast(`Synced ${okCount}/${toSync.length} linked profile(s)`);
+      }
+    } finally {
+      setSyncingAll(false);
+    }
+  }
 
-    Promise.allSettled(
-      toSync.map(async (sec) => {
-        const res = await fetch(apiUrl('/api/inspect-profile'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({
-            platform: sec.platform || 'custom',
-            profileUrl: sec.profileUrl,
-          }),
-        });
-        const data = await res.json();
-        if (res.ok && data.ok && data.stats) {
-          handleSyncComplete(sec.id, data.stats);
-        }
-      })
-    );
+  // Automatic background sync on load + every 15 minutes
+  useEffect(() => {
+    if (!state || !authToken) return;
+    if (!autoSyncedRef.current) {
+      autoSyncedRef.current = true;
+      const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
+      const hasStale = (state.sections || []).some(
+        (s) =>
+          s.profileUrl &&
+          (!s.lastSyncedAt || new Date(s.lastSyncedAt).getTime() < fifteenMinAgo)
+      );
+      if (hasStale) syncAllProfiles({ silent: true });
+    }
+    const timer = setInterval(() => {
+      syncAllProfiles({ silent: true });
+    }, 15 * 60 * 1000);
+    return () => clearInterval(timer);
   }, [state?.sections?.length, authToken]);
 
   if (!authToken) {
@@ -563,7 +588,7 @@ export default function App() {
     }));
   }
 
-  function handleSyncComplete(sectionId, stats) {
+  function handleSyncComplete(sectionId, stats, { quiet = false } = {}) {
     updateTrackerState((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
@@ -576,7 +601,7 @@ export default function App() {
             }
       ),
     }));
-    showToast('Profile stats synced!');
+    if (!quiet) showToast('Profile stats synced!');
   }
 
   function handleSaveSettings({ hunterName, geminiApiKey, rules }) {
@@ -711,6 +736,8 @@ export default function App() {
               onSelectSection={(id) => setActiveView(id)}
               onIncrementItem={handleIncrementItem}
               onOpenReminders={() => setActiveView('reminders')}
+              onSyncAll={() => syncAllProfiles({ silent: false })}
+              syncingAll={syncingAll}
             />
           )}
 
