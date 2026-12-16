@@ -368,6 +368,7 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 });
 
 app.get('/api/state', requireAuth, async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const data = await readDb();
     res.json(data);

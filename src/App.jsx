@@ -102,6 +102,7 @@ export default function App() {
       try {
         const [res, healthRes] = await Promise.all([
           fetch(apiUrl('/api/state'), {
+            cache: 'no-store',
             headers: { Authorization: `Bearer ${authToken}` },
           }),
           fetch(apiUrl('/api/health')).catch(() => null),
