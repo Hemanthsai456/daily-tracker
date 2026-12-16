@@ -9,7 +9,7 @@ import {
   getXpBreakdown,
 } from '../utils/trackerHelpers';
 
-export default function ProfileModal({ open, state, onClose }) {
+export default function ProfileModal({ open, state, persistenceMode, onClose }) {
   if (!open) return null;
 
   const rules = state.rules || DEFAULT_RULES;
@@ -34,6 +34,7 @@ export default function ProfileModal({ open, state, onClose }) {
               </h3>
               <p className="text-xs text-slate-400">
                 {rank.rank} · {rank.title} · Next: {rank.nextRank}
+                {persistenceMode ? ` · Sync: ${persistenceMode}` : ''}
               </p>
             </div>
           </div>

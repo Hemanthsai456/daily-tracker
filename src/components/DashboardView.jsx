@@ -4,6 +4,7 @@ import {
   DEFAULT_RULES,
   buildSmartSuggestions,
   calculateStreak,
+  getCurrentWeekKeys,
   getItemProgress,
   getMaiSenseiStatus,
   getMinChecksForDate,
@@ -180,46 +181,62 @@ export default function DashboardView({
           )}
         </div>
 
-        {/* Right: Compact Track Progress List */}
+        {/* Right: Weekly Goal Track Progress */}
         <div className="clean-panel rounded-2xl p-4 lg:col-span-2">
-          <h3 className="mb-3 font-anime text-sm font-bold uppercase tracking-wider text-slate-200">
-            Track Progress
-          </h3>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-anime text-sm font-bold uppercase tracking-wider text-slate-200">
+              Weekly Track Progress
+            </h3>
+            <span className="text-[10px] text-slate-400">This week</span>
+          </div>
           <div className="space-y-2">
-            {state.sections.map((sec) => {
-              const theme = COLOR_THEMES[sec.color] || COLOR_THEMES.sky;
-              const total = sec.items?.length || 0;
-              const done = (sec.items || []).filter((it) => getItemProgress(it).isComplete).length;
-              const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+            {(() => {
+              const weekKeys = getCurrentWeekKeys();
+              return state.sections.map((sec) => {
+                const theme = COLOR_THEMES[sec.color] || COLOR_THEMES.sky;
+                let weekCurrent = 0;
+                let weekTarget = 0;
+                for (const it of sec.items || []) {
+                  const target = Math.max(1, Number(it.target) || 1);
+                  const itemWeekTarget = it.frequency === 'daily' ? target * 7 : target;
+                  const itemWeekDone = weekKeys.reduce(
+                    (sum, k) => sum + (it.completedDates?.[k] || 0),
+                    0
+                  );
+                  weekTarget += itemWeekTarget;
+                  weekCurrent += Math.min(itemWeekDone, itemWeekTarget);
+                }
+                const pct = weekTarget > 0 ? Math.min(100, Math.round((weekCurrent / weekTarget) * 100)) : 0;
 
-              return (
-                <button
-                  key={sec.id}
-                  onClick={() => onSelectSection(sec.id)}
-                  className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition hover:bg-slate-800/60"
-                >
-                  <span className={`rounded-md border p-1 ${theme.badge}`}>
-                    <SectionIcon name={sec.icon} className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="truncate font-medium text-slate-200">
-                        {sec.name}
-                      </span>
-                      <span className="font-mono-num text-[11px] text-slate-400">
-                        {done}/{total}
-                      </span>
+                return (
+                  <button
+                    key={sec.id}
+                    onClick={() => onSelectSection(sec.id)}
+                    className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left transition hover:bg-slate-800/60"
+                  >
+                    <span className={`rounded-md border p-1 ${theme.badge}`}>
+                      <SectionIcon name={sec.icon} className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="truncate font-medium text-slate-200">
+                          {sec.name}
+                        </span>
+                        <span className="font-mono-num text-[11px] text-slate-400">
+                          {weekCurrent}/{weekTarget} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-sky-400 transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-sky-400 transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              });
+            })()}
           </div>
         </div>
       </div>

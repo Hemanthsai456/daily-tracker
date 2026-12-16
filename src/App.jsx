@@ -53,6 +53,7 @@ export default function App() {
   const [syncingAll, setSyncingAll] = useState(false);
   const [toast, setToast] = useState('');
   const [persistenceWarning, setPersistenceWarning] = useState('');
+  const [persistenceMode, setPersistenceMode] = useState('');
 
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
@@ -115,6 +116,7 @@ export default function App() {
 
         if (healthRes && healthRes.ok) {
           const h = await healthRes.json();
+          setPersistenceMode(h.persistenceMode || '');
           if (h.isServerless && h.persistenceMode === 'ephemeral-tmp' && h.persistenceError && !h.persistenceError.includes('GITHUB_TOKEN')) {
             setPersistenceWarning(h.persistenceError);
           } else {
@@ -155,12 +157,13 @@ export default function App() {
     };
   }, [authToken]);
 
-  // Persist state changes only when user modifies data
+  // Persist state changes immediately and flush on tab close/hide
   useEffect(() => {
     if (!state || !authToken || !dirtyRef.current) return;
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(state));
-    clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
+
+    const flushSave = () => {
+      if (!dirtyRef.current) return;
       fetch(apiUrl('/api/state'), {
         method: 'PUT',
         headers: {
@@ -168,12 +171,21 @@ export default function App() {
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify(state),
+        keepalive: true,
       })
-        .then(() => {
-          dirtyRef.current = false;
+        .then((r) => {
+          if (r.ok) dirtyRef.current = false;
         })
         .catch(() => {});
-    }, 250);
+    };
+
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(flushSave, 100);
+    window.addEventListener('pagehide', flushSave);
+    return () => {
+      clearTimeout(saveTimerRef.current);
+      window.removeEventListener('pagehide', flushSave);
+    };
   }, [state, authToken]);
 
   // Reminder ticker
@@ -900,6 +912,7 @@ export default function App() {
       <ProfileModal
         open={profileOpen}
         state={state}
+        persistenceMode={persistenceMode}
         onClose={() => setProfileOpen(false)}
       />
 

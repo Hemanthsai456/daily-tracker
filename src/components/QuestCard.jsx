@@ -32,7 +32,7 @@ export default function QuestCard({
   onAddSubItem,
   onDeleteSubItem,
 }) {
-  const [expanded, setExpanded] = useState((item.subItems?.length || 0) > 0);
+  const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [newSubTitle, setNewSubTitle] = useState('');
 

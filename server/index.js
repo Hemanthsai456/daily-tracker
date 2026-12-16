@@ -413,29 +413,32 @@ app.post('/api/inspect-profile', requireAuth, async (req, res) => {
   }
 });
 
-function getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }) {
-  if (todayChecks >= 10) {
-    return `${todayChecks} checks today! You are operating at peak discipline, Hemanth. Keep this up and ${rankInfo.rank || 'F-Rank'} won't hold you for long.`;
+function getLocalMaiReply({ todayChecks, minChecks = 5, lowDays, rankInfo, message = '' }) {
+  if (/\b(tired|sleep|exhausted|rest)\b/i.test(message)) {
+    return `You're at ${todayChecks}/${minChecks} checks today. If you're genuinely wiped out, get proper sleep so tomorrow isn't wasted — or do one light check first if you still have 10 minutes.`;
   }
-  if (todayChecks >= 8) {
-    return `Solid ${todayChecks} checks today! At 8–10 checks a day, you're right on pace to climb a full rank this month. What are you tackling next?`;
+  if (todayChecks >= minChecks + 4) {
+    return `${todayChecks} checks today! Peak discipline, Hemanth. Keep this pace and ${rankInfo.rank || 'F-Rank'} won't hold you long.`;
   }
-  if (todayChecks >= 7) {
-    return `Nice job clearing ${todayChecks} checks today — XP is flowing and you're above the danger line. Push for 8+ if you have energy left.`;
+  if (todayChecks >= minChecks + 2) {
+    return `Solid ${todayChecks} checks today! At ${minChecks + 2}+ checks a day, you're right on pace to climb a rank this month. What's next?`;
+  }
+  if (todayChecks >= minChecks + 1) {
+    return `Nice job clearing ${todayChecks} checks today (target ${minChecks}). You're in the safe zone — push for ${minChecks + 2}+ if you have energy left.`;
   }
   if (lowDays >= 5) {
-    return `${lowDays} straight days of bare-minimum or slacking (${todayChecks} checks today). Seriously, Hemanth? You won't even leave ${rankInfo.rank || 'F-Rank'} at this rate. Stop stalling and knock out 2–3 quick checks right now.`;
+    return `${lowDays} straight days at ≤ ${minChecks} checks (${todayChecks} today). Stop stalling, Hemanth — knock out a couple of quick checks right now.`;
   }
   return message
-    ? `I hear you, but you're still at ${todayChecks}/6 checks today. XP doesn't even unlock until 6 checks, and 7+ is the real standard. Pick one fast quest (DSA Vault, Exercise, or Core Subjects) and get moving.`
-    : `You're at ${todayChecks} checks today. Remember: minimum 6 checks to unlock XP, and 7+ to stay off my radar. What's your plan for the next 30 minutes?`;
+    ? `You're currently at ${todayChecks}/${minChecks} checks today. Hit ${minChecks + 1}+ to stay ahead — pick one quick quest like Exercise, DSA Vault, or Core Subjects.`
+    : `You're at ${todayChecks}/${minChecks} checks today. Aim for ${minChecks + 1}+ checks to build momentum.`;
 }
 
 function extractMemoryNote(message = '') {
   const trimmed = message.trim();
-  if (trimmed.length < 12) return null;
+  if (trimmed.length < 10) return null;
   if (
-    /\b(will start|starting|tomorrow|exam|interview|focus on|goal|prefer|busy|schedule|target|plan|promise)\b/i.test(
+    /\b(will start|starting|tomorrow|exam|interview|focus on|goal|prefer|busy|schedule|target|plan|promise|tired|sleep|exercise|habit|usually|weak|strong)\b/i.test(
       trimmed
     )
   ) {
@@ -456,13 +459,13 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
     summary = [],
     userApiKey,
   } = req.body || {};
-  const apiKey = userApiKey || process.env.GEMINI_API_KEY;
+  const apiKey = (userApiKey || getEnvToken('GEMINI_API_KEY')).trim();
   const minChecks = fullContext?.todayMinChecks ?? fullContext?.rules?.minDailyChecks ?? 5;
   const strictDays = fullContext?.rules?.strictAfterLowDays || 5;
   const xpBelow = fullContext?.rules?.xpBelowMin ?? 2;
   const xpNormal = fullContext?.rules?.xpPerCheck ?? 4;
   const checkedTitles = fullContext?.checkedTodayTitles || [];
-  const memoryNote = extractMemoryNote(message);
+  let memoryNote = extractMemoryNote(message);
 
   const tone =
     todayChecks >= minChecks + 2
@@ -478,7 +481,7 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
       ok: true,
       mode: 'local',
       memoryNote,
-      advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
+      advice: getLocalMaiReply({ todayChecks, minChecks, lowDays, rankInfo, message }),
     });
   }
 
@@ -512,7 +515,10 @@ ${contextBlock}
 ${memoryBlock}
 
 Required tone right now: ${tone}
-Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown).`;
+Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks for a detailed breakdown).
+If Hemanth shares a new personal fact, preference, habit, energy pattern, exam/schedule, or commitment worth remembering long-term, append a single line at the very end in this exact format:
+[MEMORY: concise 1-line summary about Hemanth]
+Otherwise do not include [MEMORY:].`;
 
     // Ensure contents starts with a 'user' turn and alternates cleanly
     const rawTurns = [
@@ -533,8 +539,7 @@ Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks f
 
     const modelsToTry = [
       'gemini-flash-lite-latest',
-      'gemini-flash-latest',
-      'gemma-4-26b-a4b-it',
+      'gemini-3-flash-preview',
     ];
     let advice = null;
 
@@ -549,10 +554,10 @@ Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks f
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: rawTurns,
               generationConfig: {
-                maxOutputTokens: 250,
+                maxOutputTokens: 280,
               },
             }),
-            signal: AbortSignal.timeout(45000),
+            signal: AbortSignal.timeout(9000),
           }
         );
         if (response.ok) {
@@ -570,8 +575,14 @@ Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks f
         ok: true,
         mode: 'local-fallback',
         memoryNote,
-        advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
+        advice: getLocalMaiReply({ todayChecks, minChecks, lowDays, rankInfo, message }),
       });
+    }
+
+    const memMatch = advice.match(/\[MEMORY:\s*(.+?)\]/i);
+    if (memMatch && memMatch[1]) {
+      memoryNote = `${new Date().toISOString().slice(0, 10)}: ${memMatch[1].trim()}`;
+      advice = advice.replace(/\[MEMORY:\s*.+?\]/gi, '').trim();
     }
 
     res.json({ ok: true, mode: 'gemini', memoryNote, advice });
@@ -580,7 +591,7 @@ Keep replies natural, accurate, and concise (2-4 sentences unless Hemanth asks f
       ok: true,
       mode: 'local-fallback',
       memoryNote,
-      advice: getLocalMaiReply({ todayChecks, lowDays, rankInfo, message }),
+      advice: getLocalMaiReply({ todayChecks, minChecks, lowDays, rankInfo, message }),
     });
   }
 });

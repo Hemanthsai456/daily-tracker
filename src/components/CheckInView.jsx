@@ -1,7 +1,5 @@
 import { useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -50,7 +48,6 @@ export default function CheckInView({
     }
   }
 
-  // Flatten all items and sort by saved checkInColumnOrder
   const allColumns = state.sections.flatMap((sec) =>
     (sec.items || []).map((item) => ({
       section: sec,
@@ -75,22 +72,6 @@ export default function CheckInView({
     ({ section }) => sectionFilter === 'all' || section.id === sectionFilter
   );
 
-  function moveColumn(itemId, direction) {
-    const fullIds = orderedAll.map((c) => c.item.id);
-    const visibleIds = columns.map((c) => c.item.id);
-    const visIdx = visibleIds.indexOf(itemId);
-    const targetVisIdx = visIdx + direction;
-    if (visIdx === -1 || targetVisIdx < 0 || targetVisIdx >= visibleIds.length) return;
-
-    const targetId = visibleIds[targetVisIdx];
-    const fromIdx = fullIds.indexOf(itemId);
-    const toIdx = fullIds.indexOf(targetId);
-    const next = [...fullIds];
-    next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, itemId);
-    onReorderColumns(next);
-  }
-
   function handleDrop(targetId) {
     if (!draggedId || draggedId === targetId) {
       setDraggedId(null);
@@ -110,6 +91,21 @@ export default function CheckInView({
     setDraggedId(null);
   }
 
+  function handleTouchEnd(e) {
+    if (!draggedId) return;
+    const touch = e.changedTouches?.[0];
+    if (touch) {
+      const el = document.elementFromPoint(touch.clientX, touch.clientY);
+      const th = el?.closest?.('[data-col-id]');
+      const targetId = th?.getAttribute?.('data-col-id');
+      if (targetId && targetId !== draggedId) {
+        handleDrop(targetId);
+        return;
+      }
+    }
+    setDraggedId(null);
+  }
+
   return (
     <div className="space-y-4">
       {/* Header & Month Switcher */}
@@ -119,7 +115,7 @@ export default function CheckInView({
             Monthly Check-In
           </h2>
           <p className="text-xs text-slate-400">
-            Drag column headers or use ◀ ▶ arrows to rearrange positions.
+            Drag any column header to rearrange positions. Click any box to tick/untick.
           </p>
         </div>
 
@@ -178,7 +174,7 @@ export default function CheckInView({
                 <th className="sticky left-0 z-30 min-w-20 border-r border-slate-800 bg-[#10151f] px-2 py-2.5 font-anime text-[11px] font-bold uppercase tracking-wider text-slate-300 sm:min-w-28 sm:px-3 sm:text-xs">
                   Day
                 </th>
-                {columns.map(({ section, item }, colIdx) => {
+                {columns.map(({ section, item }) => {
                   const theme = COLOR_THEMES[section.color] || COLOR_THEMES.sky;
                   const monthTotal = monthDays.reduce(
                     (sum, d) => sum + ((item.completedDates?.[d.key] || 0) > 0 ? 1 : 0),
@@ -187,12 +183,15 @@ export default function CheckInView({
                   return (
                     <th
                       key={item.id}
+                      data-col-id={item.id}
                       draggable
                       onDragStart={() => setDraggedId(item.id)}
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => handleDrop(item.id)}
                       onDragEnd={() => setDraggedId(null)}
-                      className={`min-w-26 cursor-grab border-r border-slate-800/70 px-2 py-2 text-center align-top transition last:border-r-0 active:cursor-grabbing sm:min-w-30 sm:px-2.5 ${
+                      onTouchStart={() => setDraggedId(item.id)}
+                      onTouchEnd={handleTouchEnd}
+                      className={`min-w-24 cursor-grab select-none border-r border-slate-800/70 px-2 py-2 text-center align-top transition last:border-r-0 active:cursor-grabbing sm:min-w-28 sm:px-2.5 ${
                         draggedId === item.id ? 'opacity-40' : ''
                       }`}
                     >
@@ -208,28 +207,8 @@ export default function CheckInView({
                       <div className="text-xs font-semibold leading-tight text-white">
                         {item.title}
                       </div>
-                      <div className="mt-1.5 flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => moveColumn(item.id, -1)}
-                          disabled={colIdx === 0}
-                          title="Move column left"
-                          className="rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-white disabled:opacity-25"
-                        >
-                          <ArrowLeft className="h-3 w-3" />
-                        </button>
-                        <span className="font-mono-num text-[10px] text-slate-400">
-                          {monthTotal}d
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => moveColumn(item.id, 1)}
-                          disabled={colIdx === columns.length - 1}
-                          title="Move column right"
-                          className="rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-white disabled:opacity-25"
-                        >
-                          <ArrowRight className="h-3 w-3" />
-                        </button>
+                      <div className="mt-1 font-mono-num text-[10px] text-slate-400">
+                        {monthTotal}d
                       </div>
                     </th>
                   );
