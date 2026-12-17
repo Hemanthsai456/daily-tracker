@@ -549,7 +549,7 @@ async function checkLoginRateLimit(key) {
 }
 
 const RATE_LIMIT_LUA =
-  "local c=redis.call('INCR',KEYS[1]); if c==1 then redis.call('EXPIRE',KEYS[1],tonumber(ARGV[1])) end; return c";
+  "local c=redis.call('INCR',KEYS[1]); if c==1 or redis.call('TTL',KEYS[1])==-1 then redis.call('EXPIRE',KEYS[1],tonumber(ARGV[1])) end; return c";
 
 async function atomicRedisIncrWithTtl(redis, key, ttlSec) {
   const res = await fetch(redis.url, {
