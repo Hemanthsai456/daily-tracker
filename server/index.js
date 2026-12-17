@@ -548,48 +548,34 @@ async function checkLoginRateLimit(key) {
   return { limited: false };
 }
 
+const RATE_LIMIT_LUA =
+  "local c=redis.call('INCR',KEYS[1]); if c==1 then redis.call('EXPIRE',KEYS[1],tonumber(ARGV[1])) end; return c";
+
+async function atomicRedisIncrWithTtl(redis, key, ttlSec) {
+  const res = await fetch(redis.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${redis.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(['EVAL', RATE_LIMIT_LUA, '1', key, String(ttlSec)]),
+  });
+  if (!res.ok) throw new Error(`Redis EVAL failed (${res.status})`);
+  const data = await res.json();
+  if (data.error) throw new Error(`Redis EVAL error: ${data.error}`);
+  return Number(data.result || 0);
+}
+
 async function recordFailedLogin(key) {
   const redis = getRedisConfig();
   if (IS_PROD) {
     if (!redis) throw new Error('Redis required for rate limiting in production');
-    const incrRes = await fetch(`${redis.url}/incr/${encodeURIComponent(key)}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${redis.token}` },
-    });
-    if (!incrRes.ok) throw new Error(`Redis INCR failed (${incrRes.status})`);
-    const incrData = await incrRes.json();
-    if (Number(incrData.result) === 1) {
-      const expRes = await fetch(
-        `${redis.url}/expire/${encodeURIComponent(key)}/${LOGIN_RATE_LIMIT_WINDOW_SEC}`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${redis.token}` },
-        }
-      );
-      if (!expRes.ok) throw new Error(`Redis EXPIRE failed (${expRes.status})`);
-    }
-    return;
+    return await atomicRedisIncrWithTtl(redis, key, LOGIN_RATE_LIMIT_WINDOW_SEC);
   }
 
   if (redis) {
     try {
-      const incrRes = await fetch(`${redis.url}/incr/${encodeURIComponent(key)}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${redis.token}` },
-      });
-      if (incrRes.ok) {
-        const incrData = await incrRes.json();
-        if (Number(incrData.result) === 1) {
-          await fetch(
-            `${redis.url}/expire/${encodeURIComponent(key)}/${LOGIN_RATE_LIMIT_WINDOW_SEC}`,
-            {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${redis.token}` },
-            }
-          );
-        }
-        return;
-      }
+      return await atomicRedisIncrWithTtl(redis, key, LOGIN_RATE_LIMIT_WINDOW_SEC);
     } catch {
       // Local dev fallback
     }
@@ -601,8 +587,10 @@ async function recordFailedLogin(key) {
       count: 1,
       resetAt: now + LOGIN_RATE_LIMIT_WINDOW_SEC * 1000,
     });
+    return 1;
   } else {
     rec.count += 1;
+    return rec.count;
   }
 }
 
@@ -687,7 +675,14 @@ app.post('/api/login', async (req, res) => {
   }
 
   try {
-    await recordFailedLogin(rlKey);
+    const attempts = await recordFailedLogin(rlKey);
+    if (attempts > LOGIN_RATE_LIMIT_MAX) {
+      res.set('Retry-After', String(LOGIN_RATE_LIMIT_WINDOW_SEC));
+      return res.status(429).json({
+        ok: false,
+        error: 'Too many failed login attempts. Please try again later.',
+      });
+    }
   } catch (err) {
     console.error('[login] Failed to record rate-limit attempt:', err.message);
     return res.status(503).json({

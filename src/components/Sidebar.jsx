@@ -23,6 +23,7 @@ export default function Sidebar({
   onOpenSettings,
   onOpenProfile,
   onLogout,
+  loggingOut = false,
   collapsed,
   onToggleCollapse,
   mobileOpen,
@@ -293,8 +294,9 @@ export default function Sidebar({
           </button>
           <button
             onClick={onLogout}
-            title="Sign out"
-            className="flex items-center justify-center rounded-xl border border-slate-800 bg-slate-900/60 px-2.5 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
+            disabled={loggingOut}
+            title={loggingOut ? 'Signing out...' : 'Sign out'}
+            className="flex items-center justify-center rounded-xl border border-slate-800 bg-slate-900/60 px-2.5 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
           >
             <LogOut className="h-3.5 w-3.5 shrink-0" />
           </button>

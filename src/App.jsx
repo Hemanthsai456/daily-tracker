@@ -57,6 +57,7 @@ export default function App() {
   const [persistenceMode, setPersistenceMode] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
   const [unsavedConflict, setUnsavedConflict] = useState(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
@@ -90,17 +91,29 @@ export default function App() {
     setState(null);
   }
 
-  function handleLogout() {
-    if (authToken) {
-      fetch(apiUrl('/api/logout'), {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
-      }).catch(() => {});
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      if (authToken) {
+        const res = await fetch(apiUrl('/api/logout'), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) {
+          showToast('Logout failed — could not revoke session. Please retry.');
+          return;
+        }
+      }
+      clearStoredToken();
+      setSessionNotice('');
+      setAuthToken('');
+      setState(null);
+    } catch {
+      showToast('Logout failed — network error. Please retry.');
+    } finally {
+      setLoggingOut(false);
     }
-    clearStoredToken();
-    setSessionNotice('');
-    setAuthToken('');
-    setState(null);
   }
 
   function hasUserData(data) {
@@ -159,8 +172,13 @@ export default function App() {
         const hasUnsavedLocal = localStorage.getItem(UNSAVED_FLAG_KEY) === '1';
 
         if (!cancelled) {
-          if (hasUnsavedLocal && cached && hasUserData(cached)) {
-            if (!hasUserData(normalized)) {
+          if (hasUnsavedLocal && cached && Array.isArray(cached.sections)) {
+            if (JSON.stringify(cached) === JSON.stringify(normalized)) {
+              dirtyRef.current = false;
+              localStorage.removeItem(UNSAVED_FLAG_KEY);
+              setUnsavedConflict(null);
+              setState(normalized);
+            } else if (!hasUserData(normalized)) {
               dirtyRef.current = true;
               setUnsavedConflict(null);
               setState(cached);
@@ -747,6 +765,7 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenProfile={() => setProfileOpen(true)}
         onLogout={handleLogout}
+        loggingOut={loggingOut}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         mobileOpen={mobileOpen}
