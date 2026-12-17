@@ -36,6 +36,7 @@ import {
 } from './utils/trackerHelpers';
 
 const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
+const UNSAVED_FLAG_KEY = 'mai_tracker_unsaved_v1';
 
 export default function App() {
   const [authToken, setAuthToken] = useState(() => getStoredToken());
@@ -55,6 +56,7 @@ export default function App() {
   const [persistenceWarning, setPersistenceWarning] = useState('');
   const [persistenceMode, setPersistenceMode] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
+  const [unsavedConflict, setUnsavedConflict] = useState(null);
 
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
@@ -63,6 +65,8 @@ export default function App() {
 
   function updateTrackerState(updater) {
     dirtyRef.current = true;
+    localStorage.setItem(UNSAVED_FLAG_KEY, '1');
+    setUnsavedConflict(null);
     setState(updater);
   }
 
@@ -71,8 +75,8 @@ export default function App() {
     setTimeout(() => setToast(''), 3000);
   }
 
-  function handleLoginSuccess(token) {
-    saveStoredToken(token);
+  function handleLoginSuccess(token, _username, ttlSeconds) {
+    saveStoredToken(token, ttlSeconds);
     setSessionNotice('');
     setAuthToken(token);
   }
@@ -87,7 +91,12 @@ export default function App() {
   }
 
   function handleLogout() {
-    fetch(apiUrl('/api/logout'), { method: 'POST' }).catch(() => {});
+    if (authToken) {
+      fetch(apiUrl('/api/logout'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }).catch(() => {});
+    }
     clearStoredToken();
     setSessionNotice('');
     setAuthToken('');
@@ -147,14 +156,27 @@ export default function App() {
 
         const cachedRaw = localStorage.getItem(LOCAL_CACHE_KEY);
         const cached = cachedRaw ? normalizeState(JSON.parse(cachedRaw)) : null;
+        const hasUnsavedLocal = localStorage.getItem(UNSAVED_FLAG_KEY) === '1';
 
         if (!cancelled) {
-          // If server was wiped (fresh deploy without Gist) but this device has saved data, restore & sync up
-          if (!hasUserData(normalized) && cached && hasUserData(cached)) {
+          if (hasUnsavedLocal && cached && hasUserData(cached)) {
+            if (!hasUserData(normalized)) {
+              dirtyRef.current = true;
+              setUnsavedConflict(null);
+              setState(cached);
+            } else {
+              // Preserve unsaved local changes without silently overwriting either side
+              dirtyRef.current = false;
+              setUnsavedConflict({ serverState: normalized });
+              setState(cached);
+            }
+          } else if (!hasUserData(normalized) && cached && hasUserData(cached)) {
             dirtyRef.current = true;
             setState(cached);
           } else {
             dirtyRef.current = false;
+            localStorage.removeItem(UNSAVED_FLAG_KEY);
+            setUnsavedConflict(null);
             setState(normalized);
             localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(normalized));
           }
@@ -201,7 +223,10 @@ export default function App() {
             );
             return;
           }
-          if (r.ok) dirtyRef.current = false;
+          if (r.ok) {
+            dirtyRef.current = false;
+            localStorage.removeItem(UNSAVED_FLAG_KEY);
+          }
         })
         .catch(() => {});
     };
@@ -764,6 +789,40 @@ export default function App() {
         </header>
 
         <div className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6">
+          {unsavedConflict && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+              <span>
+                <strong>Unsaved Local Changes Preserved:</strong> Your session expired before syncing. Keep your local edits or load the cloud version?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    dirtyRef.current = true;
+                    setUnsavedConflict(null);
+                    setState((prev) => ({ ...prev }));
+                  }}
+                  className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                >
+                  Save Local to Cloud
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const srvState = unsavedConflict.serverState;
+                    dirtyRef.current = false;
+                    localStorage.removeItem(UNSAVED_FLAG_KEY);
+                    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(srvState));
+                    setUnsavedConflict(null);
+                    setState(srvState);
+                  }}
+                  className="rounded-lg border border-slate-600 bg-[#0d1117] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white"
+                >
+                  Load Cloud Version
+                </button>
+              </div>
+            </div>
+          )}
           {persistenceWarning && (
             <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
               <strong>Storage Notice:</strong> {persistenceWarning}

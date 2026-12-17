@@ -1,9 +1,27 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 const TOKEN_KEY = 'mai_tracker_token_v1';
-const COOKIE_MAX_AGE_SEC = 30 * 24 * 60 * 60; // 30 days, matches server SESSION_TTL_DAYS
 
 export function apiUrl(path) {
   return `${API_BASE}${path}`;
+}
+
+function getTokenTtlSeconds(token, explicitTtlSeconds) {
+  if (typeof explicitTtlSeconds === 'number' && explicitTtlSeconds > 0) {
+    return Math.floor(explicitTtlSeconds);
+  }
+  try {
+    const [payload] = String(token || '').split('.');
+    if (payload) {
+      const b64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+      const json = JSON.parse(atob(b64));
+      if (typeof json.exp === 'number') {
+        return Math.max(1, Math.floor((json.exp - Date.now()) / 1000));
+      }
+    }
+  } catch {
+    // Fallback if payload cannot be decoded
+  }
+  return null;
 }
 
 export function getStoredToken() {
@@ -18,13 +36,15 @@ export function getStoredToken() {
   return '';
 }
 
-export function saveStoredToken(token) {
+export function saveStoredToken(token, ttlSeconds) {
   localStorage.setItem(TOKEN_KEY, token);
+  const maxAge = getTokenTtlSeconds(token, ttlSeconds);
+  const maxAgePart = maxAge ? `; max-age=${maxAge}` : '';
   const secure =
     typeof window !== 'undefined' && window.location?.protocol === 'https:'
       ? '; Secure'
       : '';
-  document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}; max-age=${COOKIE_MAX_AGE_SEC}; path=/; SameSite=Lax${secure}`;
+  document.cookie = `${TOKEN_KEY}=${encodeURIComponent(token)}${maxAgePart}; path=/; SameSite=Lax${secure}`;
 }
 
 export function clearStoredToken() {

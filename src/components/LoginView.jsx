@@ -31,7 +31,7 @@ export default function LoginView({ onLoginSuccess, notice = '' }) {
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Invalid username or password');
       }
-      onLoginSuccess(data.token, data.username);
+      onLoginSuccess(data.token, data.username, data.ttlSeconds);
     } catch (err) {
       setError(err.message);
     } finally {

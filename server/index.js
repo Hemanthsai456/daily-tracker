@@ -10,6 +10,7 @@ import { inspectProfile } from './scrapers.js';
 const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
+const IS_PROD = IS_SERVERLESS || process.env.NODE_ENV === 'production';
 
 if (!IS_SERVERLESS) {
   await import('dotenv/config');
@@ -109,7 +110,81 @@ function verifyToken(token) {
   }
 }
 
-function requireAuth(req, res, next) {
+const REVOKED_KEY_PREFIX = 'mai-tracker:revoked:';
+const localRevokedJtis = new Map();
+
+async function revokeTokenJti(jti, expMs) {
+  if (!jti) return;
+  const ttlSec = Math.max(1, Math.ceil((expMs - Date.now()) / 1000));
+  const redis = getRedisConfig();
+  if (IS_PROD) {
+    if (!redis) throw new Error('Redis required for token revocation in production');
+    const key = `${REVOKED_KEY_PREFIX}${jti}`;
+    const res = await fetch(
+      `${redis.url}/set/${encodeURIComponent(key)}/1/EX/${ttlSec}`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${redis.token}` },
+      }
+    );
+    if (!res.ok) throw new Error(`Redis revocation write failed (${res.status})`);
+    return;
+  }
+  if (redis) {
+    try {
+      const key = `${REVOKED_KEY_PREFIX}${jti}`;
+      const res = await fetch(
+        `${redis.url}/set/${encodeURIComponent(key)}/1/EX/${ttlSec}`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${redis.token}` },
+        }
+      );
+      if (res.ok) return;
+    } catch {
+      // Local dev fallback
+    }
+  }
+  localRevokedJtis.set(jti, expMs);
+}
+
+async function isTokenRevoked(jti) {
+  if (!jti) return false;
+  const redis = getRedisConfig();
+  if (IS_PROD) {
+    if (!redis) throw new Error('Redis required for revocation check in production');
+    const key = `${REVOKED_KEY_PREFIX}${jti}`;
+    const res = await fetch(`${redis.url}/get/${encodeURIComponent(key)}`, {
+      headers: { Authorization: `Bearer ${redis.token}` },
+    });
+    if (!res.ok) throw new Error(`Redis revocation read failed (${res.status})`);
+    const data = await res.json();
+    return Boolean(data.result);
+  }
+  if (redis) {
+    try {
+      const key = `${REVOKED_KEY_PREFIX}${jti}`;
+      const res = await fetch(`${redis.url}/get/${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${redis.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return Boolean(data.result);
+      }
+    } catch {
+      // Local dev fallback
+    }
+  }
+  const exp = localRevokedJtis.get(jti);
+  if (!exp) return false;
+  if (Date.now() >= exp) {
+    localRevokedJtis.delete(jti);
+    return false;
+  }
+  return true;
+}
+
+async function requireAuth(req, res, next) {
   if (!isAuthConfigured()) {
     return res.status(503).json({ error: 'Server authentication is not configured.' });
   }
@@ -124,6 +199,18 @@ function requireAuth(req, res, next) {
           : 'Unauthorized. Please log in.',
       code: result.reason === 'EXPIRED' ? 'SESSION_EXPIRED' : 'UNAUTHORIZED',
     });
+  }
+  try {
+    const revoked = await isTokenRevoked(result.decoded.jti);
+    if (revoked) {
+      return res.status(401).json({
+        error: 'Session has been logged out. Please sign in again.',
+        code: 'SESSION_REVOKED',
+      });
+    }
+  } catch (err) {
+    console.error('[requireAuth] Revocation check failed:', err.message);
+    return res.status(503).json({ error: 'Authentication service temporarily unavailable.' });
   }
   req.user = result.decoded;
   next();
@@ -411,6 +498,30 @@ function getClientRateLimitKey(req) {
 
 async function checkLoginRateLimit(key) {
   const redis = getRedisConfig();
+  if (IS_PROD) {
+    if (!redis) {
+      return { unavailable: true };
+    }
+    try {
+      const res = await fetch(`${redis.url}/get/${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${redis.token}` },
+      });
+      if (!res.ok) {
+        console.error('[rateLimit] Redis GET non-OK:', res.status);
+        return { unavailable: true };
+      }
+      const data = await res.json();
+      const count = Number(data.result || 0);
+      if (count >= LOGIN_RATE_LIMIT_MAX) {
+        return { limited: true, retryAfterSec: LOGIN_RATE_LIMIT_WINDOW_SEC };
+      }
+      return { limited: false };
+    } catch (err) {
+      console.error('[rateLimit] Redis GET error:', err.message);
+      return { unavailable: true };
+    }
+  }
+
   if (redis) {
     try {
       const res = await fetch(`${redis.url}/get/${encodeURIComponent(key)}`, {
@@ -422,10 +533,10 @@ async function checkLoginRateLimit(key) {
         if (count >= LOGIN_RATE_LIMIT_MAX) {
           return { limited: true, retryAfterSec: LOGIN_RATE_LIMIT_WINDOW_SEC };
         }
+        return { limited: false };
       }
-      return { limited: false };
     } catch {
-      // Fall through to in-memory limiter if Redis momentarily unreachable
+      // Local dev fallback
     }
   }
   const now = Date.now();
@@ -439,6 +550,27 @@ async function checkLoginRateLimit(key) {
 
 async function recordFailedLogin(key) {
   const redis = getRedisConfig();
+  if (IS_PROD) {
+    if (!redis) throw new Error('Redis required for rate limiting in production');
+    const incrRes = await fetch(`${redis.url}/incr/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${redis.token}` },
+    });
+    if (!incrRes.ok) throw new Error(`Redis INCR failed (${incrRes.status})`);
+    const incrData = await incrRes.json();
+    if (Number(incrData.result) === 1) {
+      const expRes = await fetch(
+        `${redis.url}/expire/${encodeURIComponent(key)}/${LOGIN_RATE_LIMIT_WINDOW_SEC}`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${redis.token}` },
+        }
+      );
+      if (!expRes.ok) throw new Error(`Redis EXPIRE failed (${expRes.status})`);
+    }
+    return;
+  }
+
   if (redis) {
     try {
       const incrRes = await fetch(`${redis.url}/incr/${encodeURIComponent(key)}`, {
@@ -456,10 +588,10 @@ async function recordFailedLogin(key) {
             }
           );
         }
+        return;
       }
-      return;
     } catch {
-      // Fall through to local limiter
+      // Local dev fallback
     }
   }
   const now = Date.now();
@@ -483,27 +615,34 @@ async function clearFailedLogin(key) {
         method: 'POST',
         headers: { Authorization: `Bearer ${redis.token}` },
       });
-    } catch {
-      // Ignore cleanup failure
+    } catch (err) {
+      console.error('[rateLimit] Redis DEL error:', err.message);
     }
   }
 }
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
   const authResult = token ? verifyToken(token) : { valid: false };
   if (authResult.valid && timingSafeEqualStr(authResult.decoded.u, ADMIN_USERNAME)) {
-    const derivedMode = IS_SERVERLESS
-      ? getRedisConfig()
-        ? 'redis'
-        : 'ephemeral-tmp'
-      : 'local-file';
-    return res.json({
-      ok: true,
-      isServerless: IS_SERVERLESS,
-      persistenceMode: lastPersistenceMode === 'ephemeral-tmp' ? derivedMode : lastPersistenceMode,
-    });
+    try {
+      const revoked = await isTokenRevoked(authResult.decoded.jti);
+      if (!revoked) {
+        const derivedMode = IS_SERVERLESS
+          ? getRedisConfig()
+            ? 'redis'
+            : 'ephemeral-tmp'
+          : 'local-file';
+        return res.json({
+          ok: true,
+          isServerless: IS_SERVERLESS,
+          persistenceMode: lastPersistenceMode === 'ephemeral-tmp' ? derivedMode : lastPersistenceMode,
+        });
+      }
+    } catch {
+      // Fall through to minimal health response
+    }
   }
   return res.json({ ok: true });
 });
@@ -518,6 +657,12 @@ app.post('/api/login', async (req, res) => {
 
   const rlKey = getClientRateLimitKey(req);
   const rl = await checkLoginRateLimit(rlKey);
+  if (rl.unavailable) {
+    return res.status(503).json({
+      ok: false,
+      error: 'Authentication service temporarily unavailable.',
+    });
+  }
   if (rl.limited) {
     res.set('Retry-After', String(rl.retryAfterSec));
     return res.status(429).json({
@@ -533,15 +678,41 @@ app.post('/api/login', async (req, res) => {
   if (userMatch && passMatch) {
     await clearFailedLogin(rlKey);
     const token = signToken(ADMIN_USERNAME);
-    return res.json({ ok: true, token, username: ADMIN_USERNAME });
+    return res.json({
+      ok: true,
+      token,
+      username: ADMIN_USERNAME,
+      ttlSeconds: Math.floor(SESSION_TTL_MS / 1000),
+    });
   }
 
-  await recordFailedLogin(rlKey);
+  try {
+    await recordFailedLogin(rlKey);
+  } catch (err) {
+    console.error('[login] Failed to record rate-limit attempt:', err.message);
+    return res.status(503).json({
+      ok: false,
+      error: 'Authentication service temporarily unavailable.',
+    });
+  }
   return res.status(401).json({ ok: false, error: 'Invalid username or password' });
 });
 
-app.post('/api/logout', (_req, res) => {
-  res.json({ ok: true });
+app.post('/api/logout', async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  if (!token) return res.json({ ok: true });
+
+  const result = verifyToken(token);
+  if (!result.valid) return res.json({ ok: true });
+
+  try {
+    await revokeTokenJti(result.decoded.jti, result.decoded.exp);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[logout] Token revocation failed:', err.message);
+    return res.status(503).json({ ok: false, error: 'Unable to complete logout.' });
+  }
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
@@ -554,7 +725,8 @@ app.get('/api/state', requireAuth, async (_req, res) => {
     const data = await readDb();
     res.json(data);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[GET /api/state]', err.message);
+    res.status(500).json({ error: 'Failed to load tracker data.' });
   }
 });
 
@@ -567,7 +739,8 @@ app.put('/api/state', requireAuth, async (req, res) => {
     await writeDb(nextState);
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[PUT /api/state]', err.message);
+    res.status(500).json({ error: 'Failed to save tracker data.' });
   }
 });
 
@@ -578,7 +751,8 @@ app.post('/api/reset', requireAuth, async (_req, res) => {
     await writeDb(fresh);
     res.json(fresh);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[POST /api/reset]', err.message);
+    res.status(500).json({ error: 'Failed to reset tracker data.' });
   }
 });
 
@@ -591,7 +765,8 @@ app.post('/api/inspect-profile', requireAuth, async (req, res) => {
     const stats = await inspectProfile(platform, profileUrl);
     res.json({ ok: true, stats });
   } catch (err) {
-    res.status(422).json({ ok: false, error: err.message || 'Failed to inspect profile' });
+    console.error('[POST /api/inspect-profile]', err.message);
+    res.status(422).json({ ok: false, error: 'Could not inspect that profile URL right now.' });
   }
 });
 
