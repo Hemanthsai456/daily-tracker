@@ -25,21 +25,52 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'tracker-db.json');
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'Hemanth';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Hemanth@Mai@Track';
-const AUTH_SECRET =
-  process.env.AUTH_SECRET ||
-  crypto.createHash('sha256').update(`${ADMIN_USERNAME}:${ADMIN_PASSWORD}:mai-tracker`).digest('hex');
+const ADMIN_USERNAME = getEnvToken('ADMIN_USERNAME');
+const ADMIN_PASSWORD = getEnvToken('ADMIN_PASSWORD');
+const AUTH_SECRET = getEnvToken('AUTH_SECRET');
+const SESSION_TTL_DAYS = Math.max(1, Number(process.env.SESSION_TTL_DAYS) || 30);
+const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function isAuthConfigured() {
+  return Boolean(ADMIN_USERNAME && ADMIN_PASSWORD && AUTH_SECRET && AUTH_SECRET.length >= 32);
+}
+
+function timingSafeEqualStr(a, b) {
+  const hashA = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hashB = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-app.use(cors());
+if (ALLOWED_ORIGINS.length > 0) {
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+    })
+  );
+}
 app.use(express.json({ limit: '5mb' }));
 
 function signToken(username) {
+  const now = Date.now();
   const payload = Buffer.from(
-    JSON.stringify({ u: username, iat: Date.now() })
+    JSON.stringify({
+      u: username,
+      iat: now,
+      exp: now + SESSION_TTL_MS,
+      jti: crypto.randomUUID(),
+    })
   ).toString('base64url');
   const sig = crypto
     .createHmac('sha256', AUTH_SECRET)
@@ -49,29 +80,52 @@ function signToken(username) {
 }
 
 function verifyToken(token) {
-  if (!token || !token.includes('.')) return null;
-  const [payload, sig] = token.split('.');
+  if (!isAuthConfigured() || !token || typeof token !== 'string' || !token.includes('.')) {
+    return { valid: false, reason: 'INVALID' };
+  }
+  const parts = token.split('.');
+  if (parts.length !== 2) return { valid: false, reason: 'INVALID' };
+  const [payload, sig] = parts;
   const expected = crypto
     .createHmac('sha256', AUTH_SECRET)
     .update(payload)
     .digest('base64url');
-  if (sig.length !== expected.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { valid: false, reason: 'INVALID' };
+  }
   try {
-    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+    if (!decoded || typeof decoded.u !== 'string' || typeof decoded.exp !== 'number') {
+      return { valid: false, reason: 'INVALID' };
+    }
+    if (Date.now() >= decoded.exp) {
+      return { valid: false, reason: 'EXPIRED' };
+    }
+    return { valid: true, decoded };
   } catch {
-    return null;
+    return { valid: false, reason: 'INVALID' };
   }
 }
 
 function requireAuth(req, res, next) {
+  if (!isAuthConfigured()) {
+    return res.status(503).json({ error: 'Server authentication is not configured.' });
+  }
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-  const decoded = verifyToken(token);
-  if (!decoded || decoded.u !== ADMIN_USERNAME) {
-    return res.status(401).json({ error: 'Unauthorized. Please log in.' });
+  const result = verifyToken(token);
+  if (!result.valid || !timingSafeEqualStr(result.decoded.u, ADMIN_USERNAME)) {
+    return res.status(401).json({
+      error:
+        result.reason === 'EXPIRED'
+          ? 'Session expired. Please sign in again.'
+          : 'Unauthorized. Please log in.',
+      code: result.reason === 'EXPIRED' ? 'SESSION_EXPIRED' : 'UNAUTHORIZED',
+    });
   }
-  req.user = decoded;
+  req.user = result.decoded;
   next();
 }
 
@@ -344,23 +398,150 @@ async function writeDb(state) {
   await fs.writeFile(DB_FILE, JSON.stringify(state, null, 2), 'utf-8');
 }
 
-app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    isServerless: IS_SERVERLESS,
-    persistenceMode: lastPersistenceMode,
-    persistenceError: lastPersistenceError,
-    hasEnvGeminiKey: Boolean(process.env.GEMINI_API_KEY),
-  });
+const LOGIN_RATE_LIMIT_MAX = 5;
+const LOGIN_RATE_LIMIT_WINDOW_SEC = 15 * 60;
+const localLoginAttempts = new Map();
+
+function getClientRateLimitKey(req) {
+  const forwarded = (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim();
+  const ip = forwarded || req.ip || 'unknown';
+  const hash = crypto.createHash('sha256').update(ip).digest('hex').slice(0, 24);
+  return `mai-tracker:rl:login:${hash}`;
+}
+
+async function checkLoginRateLimit(key) {
+  const redis = getRedisConfig();
+  if (redis) {
+    try {
+      const res = await fetch(`${redis.url}/get/${encodeURIComponent(key)}`, {
+        headers: { Authorization: `Bearer ${redis.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const count = Number(data.result || 0);
+        if (count >= LOGIN_RATE_LIMIT_MAX) {
+          return { limited: true, retryAfterSec: LOGIN_RATE_LIMIT_WINDOW_SEC };
+        }
+      }
+      return { limited: false };
+    } catch {
+      // Fall through to in-memory limiter if Redis momentarily unreachable
+    }
+  }
+  const now = Date.now();
+  const rec = localLoginAttempts.get(key);
+  if (!rec || now > rec.resetAt) return { limited: false };
+  if (rec.count >= LOGIN_RATE_LIMIT_MAX) {
+    return { limited: true, retryAfterSec: Math.ceil((rec.resetAt - now) / 1000) };
+  }
+  return { limited: false };
+}
+
+async function recordFailedLogin(key) {
+  const redis = getRedisConfig();
+  if (redis) {
+    try {
+      const incrRes = await fetch(`${redis.url}/incr/${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${redis.token}` },
+      });
+      if (incrRes.ok) {
+        const incrData = await incrRes.json();
+        if (Number(incrData.result) === 1) {
+          await fetch(
+            `${redis.url}/expire/${encodeURIComponent(key)}/${LOGIN_RATE_LIMIT_WINDOW_SEC}`,
+            {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${redis.token}` },
+            }
+          );
+        }
+      }
+      return;
+    } catch {
+      // Fall through to local limiter
+    }
+  }
+  const now = Date.now();
+  const rec = localLoginAttempts.get(key);
+  if (!rec || now > rec.resetAt) {
+    localLoginAttempts.set(key, {
+      count: 1,
+      resetAt: now + LOGIN_RATE_LIMIT_WINDOW_SEC * 1000,
+    });
+  } else {
+    rec.count += 1;
+  }
+}
+
+async function clearFailedLogin(key) {
+  localLoginAttempts.delete(key);
+  const redis = getRedisConfig();
+  if (redis) {
+    try {
+      await fetch(`${redis.url}/del/${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${redis.token}` },
+      });
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+}
+
+app.get('/api/health', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  const authResult = token ? verifyToken(token) : { valid: false };
+  if (authResult.valid && timingSafeEqualStr(authResult.decoded.u, ADMIN_USERNAME)) {
+    const derivedMode = IS_SERVERLESS
+      ? getRedisConfig()
+        ? 'redis'
+        : 'ephemeral-tmp'
+      : 'local-file';
+    return res.json({
+      ok: true,
+      isServerless: IS_SERVERLESS,
+      persistenceMode: lastPersistenceMode === 'ephemeral-tmp' ? derivedMode : lastPersistenceMode,
+    });
+  }
+  return res.json({ ok: true });
 });
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
+  if (!isAuthConfigured()) {
+    return res.status(503).json({
+      ok: false,
+      error: 'Server authentication is not configured.',
+    });
+  }
+
+  const rlKey = getClientRateLimitKey(req);
+  const rl = await checkLoginRateLimit(rlKey);
+  if (rl.limited) {
+    res.set('Retry-After', String(rl.retryAfterSec));
+    return res.status(429).json({
+      ok: false,
+      error: 'Too many failed login attempts. Please try again later.',
+    });
+  }
+
   const { username, password } = req.body || {};
-  if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
+  const userMatch = timingSafeEqualStr(String(username || '').trim(), ADMIN_USERNAME);
+  const passMatch = timingSafeEqualStr(String(password || ''), ADMIN_PASSWORD);
+
+  if (userMatch && passMatch) {
+    await clearFailedLogin(rlKey);
     const token = signToken(ADMIN_USERNAME);
     return res.json({ ok: true, token, username: ADMIN_USERNAME });
   }
+
+  await recordFailedLogin(rlKey);
   return res.status(401).json({ ok: false, error: 'Invalid username or password' });
+});
+
+app.post('/api/logout', (_req, res) => {
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {

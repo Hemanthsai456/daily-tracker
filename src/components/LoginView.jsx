@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Eye, EyeOff, Lock, LogIn, Sparkles, User } from 'lucide-react';
 import { apiUrl } from '../utils/api';
 
-export default function LoginView({ onLoginSuccess }) {
+export default function LoginView({ onLoginSuccess, notice = '' }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -53,6 +53,12 @@ export default function LoginView({ onLoginSuccess }) {
             <p className="text-xs text-slate-400">Personal Daily & Weekly Quest Log</p>
           </div>
         </div>
+
+        {notice && (
+          <div className="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            {notice}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>

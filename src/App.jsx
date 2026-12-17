@@ -54,6 +54,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [persistenceWarning, setPersistenceWarning] = useState('');
   const [persistenceMode, setPersistenceMode] = useState('');
+  const [sessionNotice, setSessionNotice] = useState('');
 
   const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
@@ -72,11 +73,23 @@ export default function App() {
 
   function handleLoginSuccess(token) {
     saveStoredToken(token);
+    setSessionNotice('');
     setAuthToken(token);
   }
 
-  function handleLogout() {
+  function handleSessionExpired(message) {
     clearStoredToken();
+    setSessionNotice(
+      message || 'Session expired. Sign in again — your local changes are preserved.'
+    );
+    setAuthToken('');
+    setState(null);
+  }
+
+  function handleLogout() {
+    fetch(apiUrl('/api/logout'), { method: 'POST' }).catch(() => {});
+    clearStoredToken();
+    setSessionNotice('');
     setAuthToken('');
     setState(null);
   }
@@ -105,10 +118,17 @@ export default function App() {
             cache: 'no-store',
             headers: { Authorization: `Bearer ${authToken}` },
           }),
-          fetch(apiUrl('/api/health')).catch(() => null),
+          fetch(apiUrl('/api/health'), {
+            headers: { Authorization: `Bearer ${authToken}` },
+          }).catch(() => null),
         ]);
         if (res.status === 401) {
-          handleLogout();
+          const errData = await res.json().catch(() => ({}));
+          handleSessionExpired(
+            errData.code === 'SESSION_EXPIRED'
+              ? 'Your session expired. Sign in again — any local changes are preserved.'
+              : 'Please sign in again to continue.'
+          );
           return;
         }
         if (!res.ok) throw new Error('API unavailable');
@@ -175,6 +195,12 @@ export default function App() {
         keepalive: true,
       })
         .then((r) => {
+          if (r.status === 401) {
+            handleSessionExpired(
+              'Session expired while saving. Sign in again — your unsaved changes are preserved locally.'
+            );
+            return;
+          }
           if (r.ok) dirtyRef.current = false;
         })
         .catch(() => {});
@@ -273,7 +299,7 @@ export default function App() {
   }, [state?.sections?.length, authToken]);
 
   if (!authToken) {
-    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+    return <LoginView onLoginSuccess={handleLoginSuccess} notice={sessionNotice} />;
   }
 
   if (!state) {
