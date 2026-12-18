@@ -1173,8 +1173,8 @@ Otherwise do not include [MEMORY:].`;
     }
 
     const modelsToTry = [
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3-flash-preview',
       'gemini-flash-lite-latest',
     ];
     let advice = null;
