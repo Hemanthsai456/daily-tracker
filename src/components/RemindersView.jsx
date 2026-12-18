@@ -2,19 +2,53 @@ import { useState } from 'react';
 import { Bell, Clock, Send, Sparkles } from 'lucide-react';
 import { apiUrl } from '../utils/api';
 import {
-  MIN_DAILY_CHECKS_FOR_XP,
+  DEFAULT_RULES,
   buildAiTrackerContext,
   getMaiSenseiStatus,
+  getMinChecksForDate,
   getRankInfo,
+  getTodayKey,
 } from '../utils/trackerHelpers';
 
-export default function RemindersView({ state, authToken, ephemeralGeminiKey = '', onUpdateProfile }) {
-  const mai = getMaiSenseiStatus(state.sections, state.rules, state.profile?.startDate);
+export default function RemindersView({
+  state,
+  authToken,
+  ephemeralGeminiKey = '',
+  onUpdateProfile,
+  onUpdateMaiChat,
+}) {
+  const rules = state.rules || DEFAULT_RULES;
+  const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
   const rank = getRankInfo(state.profile?.xp || 0);
+  const todayKey = getTodayKey();
+  const todayThreshold = getMinChecksForDate(rules, todayKey);
 
-  const [messages, setMessages] = useState([
-    { role: 'assistant', text: mai.message },
-  ]);
+  const maiChat = state.maiChat || {
+    activeThreadId: 'thread-default',
+    memory: [],
+    threads: [
+      {
+        id: 'thread-default',
+        title: 'Daily Check-In',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: [],
+      },
+    ],
+  };
+  const threads = maiChat.threads || [];
+  const activeThread =
+    threads.find((t) => t.id === maiChat.activeThreadId) || threads[0] || {
+      id: 'thread-default',
+      title: 'Daily Check-In',
+      messages: [],
+    };
+  const memory = maiChat.memory || [];
+  const messages =
+    activeThread?.messages?.length > 0
+      ? activeThread.messages
+      : [{ role: 'assistant', text: mai.message }];
+
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -29,11 +63,34 @@ export default function RemindersView({ state, authToken, ephemeralGeminiKey = '
     if (perm === 'granted') {
       new Notification('Mai Tracker Reminders Active', {
         body:
-          mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP
+          mai.todayChecks <= todayThreshold
             ? mai.message
-            : 'Reminders armed. Keep hitting 6+ checks daily!',
+            : `Reminders armed. Keep hitting ${todayThreshold + 1}+ checks daily!`,
       });
     }
+  }
+
+  function commitMessages(nextMessages, newMemoryNote = null) {
+    if (!onUpdateMaiChat) return;
+    const nextThreads = threads.map((t) =>
+      t.id !== activeThread.id
+        ? t
+        : {
+            ...t,
+            updatedAt: new Date().toISOString(),
+            messages: nextMessages,
+          }
+    );
+    const nextMemory =
+      newMemoryNote && !memory.includes(newMemoryNote)
+        ? [...memory, newMemoryNote].slice(-40)
+        : memory;
+    onUpdateMaiChat({
+      ...maiChat,
+      activeThreadId: activeThread.id,
+      threads: nextThreads,
+      memory: nextMemory,
+    });
   }
 
   async function sendMessage(e) {
@@ -45,7 +102,7 @@ export default function RemindersView({ state, authToken, ephemeralGeminiKey = '
       ? [...messages, { role: 'user', text }]
       : messages;
     if (text) {
-      setMessages(nextHistory);
+      commitMessages(nextHistory);
       setInput('');
     }
 
@@ -73,6 +130,7 @@ export default function RemindersView({ state, authToken, ephemeralGeminiKey = '
         body: JSON.stringify({
           message: text,
           history: nextHistory,
+          memory,
           todayChecks: fullContext.todayChecks,
           lowDays: fullContext.lowDaysStreak,
           rankInfo: fullContext.rank,
@@ -85,7 +143,10 @@ export default function RemindersView({ state, authToken, ephemeralGeminiKey = '
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Failed to reach Mai Sensei');
       }
-      setMessages((prev) => [...prev, { role: 'assistant', text: data.advice }]);
+      commitMessages(
+        [...nextHistory, { role: 'assistant', text: data.advice }],
+        data.memoryNote || null
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -150,7 +211,7 @@ export default function RemindersView({ state, authToken, ephemeralGeminiKey = '
               }
             }}
             placeholder={
-              mai.todayChecks <= MIN_DAILY_CHECKS_FOR_XP
+              mai.todayChecks <= todayThreshold
                 ? 'Reply to Mai Sensei (Shift+Enter for new line)...'
                 : 'Chat with Mai Sensei (Shift+Enter for new line)...'
             }

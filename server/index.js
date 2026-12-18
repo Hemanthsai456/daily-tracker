@@ -1011,13 +1011,17 @@ app.post('/api/reset', requireAuth, async (req, res) => {
 });
 
 app.post('/api/inspect-profile', requireAuth, async (req, res) => {
-  const { platform, profileUrl, userGithubToken } = req.body || {};
+  const { platform, profileUrl, userGithubToken, todayKey, tzOffsetMinutes } = req.body || {};
   if (!profileUrl) {
     return res.status(400).json({ error: 'Profile URL is required' });
   }
   try {
     const githubToken = String(userGithubToken || getEnvToken('GITHUB_TOKEN') || '').trim();
-    const stats = await inspectProfile(platform, profileUrl, { githubToken });
+    const stats = await inspectProfile(platform, profileUrl, {
+      githubToken,
+      todayKey,
+      tzOffsetMinutes,
+    });
     res.json({ ok: true, stats });
   } catch (err) {
     console.error('[POST /api/inspect-profile]', err.message);

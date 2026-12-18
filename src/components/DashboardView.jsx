@@ -27,7 +27,9 @@ export default function DashboardView({
   const dailyItems = allItems.filter((it) => it.frequency === 'daily');
   const dailyDone = dailyItems.filter((it) => getItemProgress(it).isComplete).length;
 
-  const weeklyItems = allItems.filter((it) => it.frequency !== 'daily');
+  const weeklyItems = allItems.filter(
+    (it) => it.frequency === 'weekly' || it.frequency === 'two_per_week' || it.frequency === 'custom_days'
+  );
   const weeklyDone = weeklyItems.filter((it) => getItemProgress(it).isComplete).length;
 
   const bestStreak = allItems.reduce(
@@ -197,13 +199,16 @@ export default function DashboardView({
                 let weekCurrent = 0;
                 let weekTarget = 0;
                 for (const it of sec.items || []) {
-                  if (it.archived) continue;
+                  if (it.archived || it.frequency === 'flexible') continue;
                   const target = Math.max(1, Number(it.target) || 1);
                   const itemWeekTarget = it.frequency === 'daily' ? target * 7 : target;
-                  const itemWeekDone = weekKeys.reduce(
-                    (sum, k) => sum + (it.completedDates?.[k] || 0),
-                    0
-                  );
+                  const itemWeekDone =
+                    it.frequency === 'daily'
+                      ? weekKeys.reduce(
+                          (sum, k) => sum + Math.min(Number(it.completedDates?.[k]) || 0, target),
+                          0
+                        )
+                      : weekKeys.filter((k) => (it.completedDates?.[k] || 0) > 0).length;
                   weekTarget += itemWeekTarget;
                   weekCurrent += Math.min(itemWeekDone, itemWeekTarget);
                 }

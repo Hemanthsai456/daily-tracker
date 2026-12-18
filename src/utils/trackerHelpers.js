@@ -202,7 +202,7 @@ export function getItemProgress(item) {
   const todayKey = getTodayKey();
   const completedDates = item.completedDates || {};
   const todayCount = completedDates[todayKey] || 0;
-  const target = Math.max(1, Number(item.target) || 1);
+  const target = parseNumericInput(item.target, 1, { min: 1 });
 
   if (item.frequency === 'daily') {
     const pct = Math.min(100, Math.round((todayCount / target) * 100));
@@ -215,14 +215,29 @@ export function getItemProgress(item) {
     };
   }
 
+  if (item.frequency === 'flexible') {
+    const totalLogged = Object.entries(completedDates).reduce(
+      (sum, [dateKey, val]) => sum + (isDateCounted(dateKey) ? parseNumericInput(val, 0, { min: 0 }) : 0),
+      0
+    );
+    const pct = Math.min(100, Math.round((totalLogged / target) * 100));
+    return {
+      current: totalLogged,
+      target,
+      pct,
+      isComplete: totalLogged >= target,
+      periodLabel: 'logged',
+    };
+  }
+
   const weekKeys = getCurrentWeekKeys();
-  const weekCount = weekKeys.reduce((sum, k) => sum + (completedDates[k] || 0), 0);
-  const pct = Math.min(100, Math.round((weekCount / target) * 100));
+  const weekUniqueDays = weekKeys.filter((k) => (completedDates[k] || 0) > 0).length;
+  const pct = Math.min(100, Math.round((weekUniqueDays / target) * 100));
   return {
-    current: weekCount,
+    current: weekUniqueDays,
     target,
     pct,
-    isComplete: weekCount >= target,
+    isComplete: weekUniqueDays >= target,
     periodLabel: 'this week',
   };
 }
@@ -460,7 +475,7 @@ export function getMinChecksForDate(rules = DEFAULT_RULES, dateKey = getTodayKey
     const start = ov.startDate;
     const end = ov.endDate || ov.startDate;
     if (start && dateKey >= start && dateKey <= end) {
-      return parseNumericInput(ov.minChecks, 1, { min: 1 });
+      return parseNumericInput(ov.minChecks, 1, { min: 0 });
     }
   }
   const [y, m, d] = dateKey.split('-').map(Number);
@@ -468,10 +483,42 @@ export function getMinChecksForDate(rules = DEFAULT_RULES, dateKey = getTodayKey
     const dayKey = WEEKDAY_KEYS[new Date(y, m - 1, d).getDay()];
     const dayVal = r.dayTargets?.[dayKey];
     if (dayVal !== undefined && dayVal !== null && dayVal !== '') {
-      return parseNumericInput(dayVal, 1, { min: 1 });
+      return parseNumericInput(dayVal, 1, { min: 0 });
     }
   }
-  return parseNumericInput(r.minDailyChecks, DEFAULT_RULES.minDailyChecks, { min: 1 });
+  return parseNumericInput(r.minDailyChecks, DEFAULT_RULES.minDailyChecks, { min: 0 });
+}
+
+export function evaluateReminderDue({
+  state,
+  now = new Date(),
+  lastNotifiedDate = '',
+  permission = 'default',
+} = {}) {
+  if (!state?.profile?.remindersEnabled) return { due: false, reason: 'disabled' };
+  if (permission !== 'granted') return { due: false, reason: 'permission' };
+  const reminderTime = state?.profile?.reminderTime;
+  if (!reminderTime || !/^\d{2}:\d{2}$/.test(reminderTime)) {
+    return { due: false, reason: 'invalid_time' };
+  }
+
+  const todayKey = formatDateKey(now);
+  if (lastNotifiedDate === todayKey) {
+    return { due: false, reason: 'already_notified_today', todayKey };
+  }
+
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  if (hhmm < reminderTime) {
+    return { due: false, reason: 'before_time', todayKey };
+  }
+
+  const rules = state.rules || DEFAULT_RULES;
+  const threshold = getMinChecksForDate(rules, todayKey);
+  const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
+  if (mai.todayChecks <= threshold) {
+    return { due: true, todayKey, threshold, mai };
+  }
+  return { due: false, reason: 'above_threshold', todayKey, threshold, mai };
 }
 
 export const MIN_DAILY_CHECKS_FOR_XP = 5;

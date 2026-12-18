@@ -24,7 +24,13 @@ function extractUsername(urlOrHandle, patterns) {
   }
 }
 
-export async function inspectGitHub(profileUrl, token) {
+function toDateKeyWithOffset(isoOrMs, tzOffsetMinutes = 0) {
+  const ms = typeof isoOrMs === 'number' ? isoOrMs : Date.parse(isoOrMs);
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms - tzOffsetMinutes * 60000).toISOString().slice(0, 10);
+}
+
+export async function inspectGitHub(profileUrl, token, options = {}) {
   const username = extractUsername(profileUrl, [/github\.com\/([^/?#]+)/i]);
   if (!username) throw new Error('Could not extract GitHub username from URL');
 
@@ -45,24 +51,36 @@ export async function inspectGitHub(profileUrl, token) {
   }
 
   const user = await userRes.json();
-  const events = eventsRes.ok ? await eventsRes.json() : [];
+  const eventsOk = eventsRes.ok;
+  const events = eventsOk ? await eventsRes.json() : [];
   const repos = reposRes.ok ? await reposRes.json() : [];
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  let commitsToday = 0;
+  const tzOffsetMinutes = Number.isFinite(Number(options.tzOffsetMinutes))
+    ? Number(options.tzOffsetMinutes)
+    : 0;
+  const todayStr =
+    typeof options.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(options.todayKey)
+      ? options.todayKey
+      : toDateKeyWithOffset(Date.now(), tzOffsetMinutes);
+
+  let pushesToday = 0;
+  let commitsInPushesToday = 0;
   let prsRecent = 0;
 
   if (Array.isArray(events)) {
     for (const ev of events) {
-      const evDate = (ev.created_at || '').slice(0, 10);
+      const evDate = toDateKeyWithOffset(ev.created_at, tzOffsetMinutes);
       if (ev.type === 'PushEvent' && evDate === todayStr) {
-        commitsToday += ev.payload?.size || 1;
+        pushesToday += 1;
+        commitsInPushesToday += Number(ev.payload?.size) || 0;
       }
       if (ev.type === 'PullRequestEvent') {
         prsRecent += 1;
       }
     }
   }
+
+  const eventsLimited = !eventsOk || (Array.isArray(events) && events.length >= 30);
 
   return {
     platform: 'github',
@@ -73,8 +91,9 @@ export async function inspectGitHub(profileUrl, token) {
     metrics: [
       { label: 'Public Repos', value: user.public_repos ?? 0 },
       { label: 'Followers', value: user.followers ?? 0 },
-      { label: 'Commits Today', value: commitsToday },
-      { label: 'Recent PR Events', value: prsRecent },
+      { label: 'Public Pushes Today', value: eventsOk ? pushesToday : 'Unavailable' },
+      { label: 'Commits in Public Pushes', value: eventsOk ? commitsInPushesToday : 'Unavailable' },
+      { label: 'Recent PR Events', value: eventsOk ? prsRecent : 'Unavailable' },
     ],
     recentActivity: Array.isArray(repos)
       ? repos.map((r) => ({
@@ -83,12 +102,17 @@ export async function inspectGitHub(profileUrl, token) {
           url: r.html_url,
         }))
       : [],
-    todaySignal: commitsToday > 0 ? commitsToday : 0,
+    dataScopeNote: !eventsOk
+      ? `GitHub public events unavailable (${eventsRes.status})`
+      : eventsLimited
+      ? 'Based on last 30 public events only (excludes private activity)'
+      : 'Based on recent public events (excludes private activity)',
+    todaySignal: eventsOk ? pushesToday : 0,
     fetchedAt: new Date().toISOString(),
   };
 }
 
-export async function inspectLeetCode(profileUrl) {
+export async function inspectLeetCode(profileUrl, options = {}) {
   const username = extractUsername(profileUrl, [
     /leetcode\.com\/u\/([^/?#]+)/i,
     /leetcode\.com\/([^/?#]+)/i,
@@ -127,7 +151,7 @@ export async function inspectLeetCode(profileUrl) {
         globalRanking
         topPercentage
       }
-      recentAcSubmissionList(username: $username, limit: 5) {
+      recentAcSubmissionList(username: $username, limit: 20) {
         title
         titleSlug
         timestamp
@@ -150,6 +174,9 @@ export async function inspectLeetCode(profileUrl) {
   }
 
   const json = await res.json();
+  if (Array.isArray(json?.errors) && json.errors.length > 0 && !json?.data?.matchedUser) {
+    throw new Error(json.errors[0]?.message || `LeetCode GraphQL error for "${username}"`);
+  }
   const user = json?.data?.matchedUser;
   if (!user) {
     throw new Error(`LeetCode user "${username}" not found`);
@@ -158,12 +185,43 @@ export async function inspectLeetCode(profileUrl) {
   const acList = user.submitStats?.acSubmissionNum || [];
   const getCount = (diff) => acList.find((x) => x.difficulty === diff)?.count ?? 0;
 
-  let solvedToday = 0;
-  const recent = json?.data?.recentAcSubmissionList || [];
-  const todayStartSec = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000);
+  const tzOffsetMinutes = Number.isFinite(Number(options.tzOffsetMinutes))
+    ? Number(options.tzOffsetMinutes)
+    : 0;
+  const todayStr =
+    typeof options.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(options.todayKey)
+      ? options.todayKey
+      : toDateKeyWithOffset(Date.now(), tzOffsetMinutes);
+
+  const recent = Array.isArray(json?.data?.recentAcSubmissionList) ? json.data.recentAcSubmissionList : [];
+  let recentAcToday = 0;
   for (const sub of recent) {
-    if (Number(sub.timestamp) >= todayStartSec) solvedToday += 1;
+    const subDate = toDateKeyWithOffset(Number(sub.timestamp) * 1000, tzOffsetMinutes);
+    if (subDate === todayStr) recentAcToday += 1;
   }
+
+  let calendarToday = null;
+  if (user.userCalendar?.submissionCalendar) {
+    try {
+      const cal = JSON.parse(user.userCalendar.submissionCalendar);
+      const utcTodayKey = new Date().toISOString().slice(0, 10);
+      let calTotal = 0;
+      for (const [tsSec, cnt] of Object.entries(cal)) {
+        const calDate = new Date(Number(tsSec) * 1000).toISOString().slice(0, 10);
+        if (calDate === utcTodayKey || calDate === todayStr) {
+          calTotal += Number(cnt) || 0;
+        }
+      }
+      calendarToday = calTotal;
+    } catch {
+      calendarToday = null;
+    }
+  }
+
+  const solvedToday =
+    recent.length >= 20 && calendarToday !== null
+      ? Math.max(recentAcToday, calendarToday)
+      : recentAcToday;
 
   const badges = user.badges || [];
   const contest = json?.data?.userContestRanking;
@@ -514,9 +572,9 @@ export async function inspectProfile(platform, profileUrl, options = {}) {
   }
   switch (platform) {
     case 'github':
-      return inspectGitHub(profileUrl, options.githubToken);
+      return inspectGitHub(profileUrl, options.githubToken, options);
     case 'leetcode':
-      return inspectLeetCode(profileUrl);
+      return inspectLeetCode(profileUrl, options);
     case 'codechef':
       return inspectCodeChef(profileUrl);
     case 'gfg':

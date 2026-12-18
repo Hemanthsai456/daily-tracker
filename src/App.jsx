@@ -30,6 +30,7 @@ import {
   applyIncrementItem,
   applyToggleDate,
   archiveQuestItem,
+  evaluateReminderDue,
   getMaiSenseiStatus,
   getMinChecksForDate,
   getTodayKey,
@@ -45,6 +46,7 @@ import {
 
 const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
 const UNSAVED_FLAG_KEY = 'mai_tracker_unsaved_v1';
+const LAST_REMINDED_DATE_KEY = 'mai_tracker_last_reminded_date_v1';
 
 export default function App() {
   const [authToken, setAuthToken] = useState(() => getStoredToken());
@@ -439,41 +441,58 @@ export default function App() {
     };
   }, [state, authToken]);
 
-  // Reminder ticker
+  // Reminder ticker (runs on interval + tab visibility/focus, deduplicated across refreshes)
   useEffect(() => {
-    const id = setInterval(() => {
-      if (!state?.profile?.remindersEnabled) return;
-      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-
-      const now = new Date();
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`;
-      const today = getTodayKey();
-
-      if (hhmm === state.profile.reminderTime && lastNotifiedDateRef.current !== today) {
-        lastNotifiedDateRef.current = today;
-        const rules = state.rules || DEFAULT_RULES;
-        const mai = getMaiSenseiStatus(state.sections, rules, state.profile?.startDate);
-        if (mai.todayChecks <= getMinChecksForDate(rules, today)) {
-          new Notification(`Mai Sensei (${mai.headline})`, {
-            body: mai.message,
-          });
-        }
+    if (!authToken) return;
+    const checkReminder = () => {
+      const current = stateRef.current;
+      if (!current || typeof Notification === 'undefined') return;
+      const lastStored =
+        lastNotifiedDateRef.current || localStorage.getItem(LAST_REMINDED_DATE_KEY) || '';
+      const res = evaluateReminderDue({
+        state: current,
+        now: new Date(),
+        lastNotifiedDate: lastStored,
+        permission: Notification.permission,
+      });
+      if (res.due) {
+        lastNotifiedDateRef.current = res.todayKey;
+        localStorage.setItem(LAST_REMINDED_DATE_KEY, res.todayKey);
+        new Notification(`Mai Sensei (${res.mai.headline})`, {
+          body: res.mai.message,
+        });
       }
-    }, 30000);
-    return () => clearInterval(id);
-  }, [state]);
+    };
 
-  async function syncAllProfiles({ silent = false } = {}) {
-    if (!state || !authToken || syncingAll) return;
-    const toSync = (state.sections || []).filter((s) => Boolean(s.profileUrl));
+    checkReminder();
+    const id = setInterval(checkReminder, 30000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkReminder();
+    };
+    window.addEventListener('focus', checkReminder);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', checkReminder);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authToken]);
+
+  async function syncAllProfiles({ silent = false, onlyIds = null } = {}) {
+    const current = stateRef.current;
+    const token = authTokenRef.current;
+    if (!current || !token || syncingAll) return;
+    const toSync = (current.sections || []).filter(
+      (s) => Boolean(s.profileUrl) && (!onlyIds || onlyIds.includes(s.id))
+    );
     if (toSync.length === 0) {
       if (!silent) showToast('No profile URLs linked yet');
       return;
     }
     setSyncingAll(true);
     let okCount = 0;
+    const todayKey = getTodayKey();
+    const tzOffsetMinutes = new Date().getTimezoneOffset();
     try {
       await Promise.allSettled(
         toSync.map(async (sec) => {
@@ -481,11 +500,13 @@ export default function App() {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${authToken}`,
+              Authorization: `Bearer ${token}`,
             },
             body: JSON.stringify({
               platform: sec.platform || 'custom',
               profileUrl: sec.profileUrl,
+              todayKey,
+              tzOffsetMinutes,
             }),
           });
           const data = await res.json();
@@ -503,24 +524,47 @@ export default function App() {
     }
   }
 
-  // Automatic background sync on load + every 15 minutes
+  // Automatic background sync on load, URL changes, and every 15 minutes
+  const profileUrlsKey = (state?.sections || [])
+    .map((s) => `${s.id}:${s.profileUrl || ''}`)
+    .join('|');
+  const prevProfileUrlsRef = useRef('');
+
   useEffect(() => {
     if (!state || !authToken) return;
+    const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
     if (!autoSyncedRef.current) {
       autoSyncedRef.current = true;
-      const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
+      prevProfileUrlsRef.current = profileUrlsKey;
       const hasStale = (state.sections || []).some(
         (s) =>
           s.profileUrl &&
           (!s.lastSyncedAt || new Date(s.lastSyncedAt).getTime() < fifteenMinAgo)
       );
       if (hasStale) syncAllProfiles({ silent: true });
+    } else if (profileUrlsKey !== prevProfileUrlsRef.current) {
+      const prevMap = new Map(
+        prevProfileUrlsRef.current
+          .split('|')
+          .filter(Boolean)
+          .map((pair) => {
+            const idx = pair.indexOf(':');
+            return [pair.slice(0, idx), pair.slice(idx + 1)];
+          })
+      );
+      prevProfileUrlsRef.current = profileUrlsKey;
+      const changedIds = (state.sections || [])
+        .filter((s) => s.profileUrl && prevMap.get(s.id) !== s.profileUrl)
+        .map((s) => s.id);
+      if (changedIds.length > 0) {
+        syncAllProfiles({ silent: true, onlyIds: changedIds });
+      }
     }
     const timer = setInterval(() => {
       syncAllProfiles({ silent: true });
     }, 15 * 60 * 1000);
     return () => clearInterval(timer);
-  }, [state?.sections?.length, authToken]);
+  }, [profileUrlsKey, authToken]);
 
   if (!authToken) {
     return <LoginView onLoginSuccess={handleLoginSuccess} notice={sessionNotice} />;
@@ -1164,6 +1208,12 @@ export default function App() {
               state={state}
               authToken={authToken}
               ephemeralGeminiKey={ephemeralGeminiKey}
+              onUpdateMaiChat={(nextMaiChat) =>
+                updateTrackerState((prev) => ({
+                  ...prev,
+                  maiChat: nextMaiChat,
+                }))
+              }
               onUpdateProfile={(patch) =>
                 updateTrackerState((prev) => ({
                   ...prev,

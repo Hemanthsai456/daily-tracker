@@ -1,29 +1,29 @@
-# KuroQuest — Anime-Style Personal Daily & Weekly Tracker
+# MAI Daily Tracker — Anime-Style Personal Daily & Weekly Quest Tracker
 
-A dynamic, single-user, anime-RPG-themed daily and weekly quest tracker built for software and AI/ML engineers. Track your DSA, coding platforms, system design, core CS subjects, and AI/ML roadmap in one local-first workspace with live profile inspection.
+A dynamic, single-user, anime-RPG-themed daily and weekly quest tracker built for software and AI/ML engineers. Track your DSA, coding platforms, system design, core CS subjects, and AI/ML roadmap with Upstash Redis cloud sync (or local JSON in development) and live profile inspection.
 
 ## Features
 
-- **Anime RPG Quest System**: Earn XP, level up from `E-Rank` to `S-Rank`, maintain streaks, and celebrate cleared targets.
+- **Anime RPG Quest System**: Earn XP, level up from `F-Rank` to `S-Rank`, maintain streaks, and track missed-day penalties.
 - **Preloaded Personal Tracks**:
-  - **LeetCode**: DSA Vault (Daily), DSA Studio (When time / Revision), DSA Quest & System Design Quest, SQL Quest & Maths Quest
+  - **LeetCode**: DSA Vault (Daily), DSA Studio (When time / Revision), DSA Quest, System Design Quest, SQL Quest & Maths Quest
   - **GitHub**: Projects & Open-Source
   - **CodeChef**: SQL & DSA
-  - **GeeksforGeeks**: 60 Days DSA Challenge
-  - **HackerRank**: SQL, Python (Certificates if possible), C++
-  - **System Design**, **Aptitude / LR / English / Statistics / Math**, **Core Subjects** (OS, CN, SE, DBMS, OOP, DAA, DM), **Kaggle**, **Hugging Face**, and **Academic & AI/ML** (ML, DL, NLP, Transformers, LLMs, Fine Tuning, RAG, AI Agents, Deployment AWS/Azure)
+  - **GeeksforGeeks**: 160 Days DSA Challenge
+  - **HackerRank**: SQL, Python, C++
+  - **System Design**, **Aptitude & Math**, **Core Subjects** (OS, CN, SE, DBMS, OOP, DAA, DM), **Kaggle**, **Hugging Face**, **Academics**, **AI / ML & GenAI**, and **Exercise**
 - **Fully Dynamic Customization**:
-  - Add or remove **sections** directly in the left navbar (just like GitHub, CodeChef, LeetCode, HackerRank).
-  - Add, edit, or remove **things (quests)** and **sub-things (sub-quests)** at any time.
-  - Set or change **schedules & targets** per quest: **Daily**, **2 Days / Week**, **Weekly**, **Custom Days / Week**, or **When Time / Revision**.
+  - Add or remove **sections** directly in the left navbar.
+  - Add, edit, archive, or restore **quests** and **sub-quests** at any time (archiving preserves historical check-ins and earned XP).
+  - Set or change **schedules & targets** per quest: **Daily**, **2 Days / Week**, **Weekly**, **Custom Days / Week**, or **When Time / Revision (Flexible)**.
 - **Live Profile Inspector & Sync**:
   - Paste your profile URL for **LeetCode**, **GitHub**, **CodeChef**, **GeeksforGeeks**, **HackerRank**, or custom sites.
-  - Backend proxy fetches live stats (solved counts, ratings, badges, commits today, streaks) and auto-logs today's activity when detected.
-- **Smart Reminders & AI Sensei**:
-  - Built-in local quest advisor + desktop browser notification reminders.
-  - Optional **Gemini AI Sensei** integration when you provide a `GEMINI_API_KEY`.
-- **Local-First Privacy**:
-  - Single-user personal tracker stored locally in `server/data/tracker-db.json` (gitignored) with JSON export/import backup.
+  - Backend proxy fetches live stats (solved counts, ratings, badges, recent public pushes, streaks) on manual sync or periodic refresh and displays them in the section panel (check-ins are logged manually).
+- **Smart Reminders & Mai Sensei**:
+  - Built-in quest advisor + desktop browser notification reminders.
+  - Persistent **Mai Sensei** chat threads and session memory powered by server-side `GEMINI_API_KEY` (or an optional temporary in-memory key).
+- **Durable Storage & Sync**:
+  - Single-user personal tracker backed by Upstash Redis with versioned compare-and-set writes in production (and `server/data/tracker-db.json` locally) plus JSON export/import backup.
 
 ## Quick Start
 
@@ -37,9 +37,8 @@ A dynamic, single-user, anime-RPG-themed daily and weekly quest tracker built fo
    ```bash
    cp .env.example .env
    ```
-   - `GITHUB_TOKEN`: Optional GitHub Personal Access Token (increases GitHub API limit from 60/hr to 5000/hr).
-   - `GEMINI_API_KEY`: Optional Google Gemini API key (powers AI Sensei daily study plans).
-   - You can also enter these directly in the app under **Settings & API Keys**.
+   - `GITHUB_TOKEN`: Optional GitHub Personal Access Token (configured on the server to increase GitHub API rate limits).
+   - `GEMINI_API_KEY`: Optional Google Gemini API key (configured on the server for Mai Sensei). You can also enter a temporary in-memory Gemini key in **Settings** for the current tab session.
 
 3. **Run in development mode** (starts both Express API on `:4000` and Vite React app on `:5173`):
    ```bash
