@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download, RotateCcw, Upload, X } from 'lucide-react';
-import { COLOR_THEMES, FREQUENCY_OPTIONS } from '../utils/trackerHelpers';
+import { COLOR_THEMES, FREQUENCY_OPTIONS, parseNumericInput } from '../utils/trackerHelpers';
 import { ICON_MAP, SectionIcon } from './IconPicker';
 
 const PLATFORM_TYPES = [
@@ -197,7 +197,7 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
     onAdd({
       title: title.trim(),
       frequency,
-      target: Math.max(1, Number(target) || 1),
+      target: parseNumericInput(target, 1, { min: 1 }),
       unit: unit.trim() || 'tasks',
       notes: notes.trim(),
       subItems,
@@ -321,6 +321,8 @@ export function AddQuestModal({ open, sectionName, onClose, onAdd }) {
 export function SettingsModal({
   open,
   state,
+  ephemeralGeminiKey = '',
+  serverGeminiConfigured = false,
   onClose,
   onSaveSettings,
   onExportJson,
@@ -328,7 +330,7 @@ export function SettingsModal({
   onResetDefaults,
 }) {
   const [hunterName, setHunterName] = useState(state.profile?.hunterName || 'Hemanth');
-  const [geminiApiKey, setGeminiApiKey] = useState(state.settings?.geminiApiKey || '');
+  const [geminiApiKey, setGeminiApiKey] = useState(ephemeralGeminiKey || '');
   const [minDailyChecks, setMinDailyChecks] = useState(state.rules?.minDailyChecks ?? 5);
   const [xpBelowMin, setXpBelowMin] = useState(state.rules?.xpBelowMin ?? 2);
   const [xpPerCheck, setXpPerCheck] = useState(state.rules?.xpPerCheck ?? 4);
@@ -364,7 +366,7 @@ export function SettingsModal({
   if (!open) return null;
 
   function applyNormalToWeekdays(val) {
-    const n = Math.max(1, Number(val) || 5);
+    const n = parseNumericInput(val, 5, { min: 1 });
     setMinDailyChecks(n);
     setDayTargets((prev) => ({
       ...prev,
@@ -384,7 +386,7 @@ export function SettingsModal({
       label: ovLabel.trim() || (ovEnd && ovEnd !== ovStart ? 'Date Range' : 'Special Day'),
       startDate: ovStart,
       endDate: ovEnd || ovStart,
-      minChecks: Math.max(1, Number(ovMin) || 1),
+      minChecks: parseNumericInput(ovMin, 1, { min: 1 }),
     };
     setDateOverrides((prev) => [...prev, entry]);
     setOvLabel('');
@@ -398,12 +400,12 @@ export function SettingsModal({
       hunterName,
       geminiApiKey,
       rules: {
-        minDailyChecks: Math.max(1, Number(minDailyChecks) || 5),
-        xpBelowMin: Math.max(0, Number(xpBelowMin) || 2),
-        xpPerCheck: Math.max(1, Number(xpPerCheck) || 4),
-        strictAfterLowDays: Math.max(1, Number(strictAfterLowDays) || 5),
-        missedDayPenalty1: Math.max(0, Number(missedDayPenalty1) || 10),
-        missedDayPenalty2Plus: Math.max(0, Number(missedDayPenalty2Plus) || 15),
+        minDailyChecks: parseNumericInput(minDailyChecks, 5, { min: 1 }),
+        xpBelowMin: parseNumericInput(xpBelowMin, 2, { min: 0 }),
+        xpPerCheck: parseNumericInput(xpPerCheck, 4, { min: 1 }),
+        strictAfterLowDays: parseNumericInput(strictAfterLowDays, 5, { min: 1 }),
+        missedDayPenalty1: parseNumericInput(missedDayPenalty1, 10, { min: 0 }),
+        missedDayPenalty2Plus: parseNumericInput(missedDayPenalty2Plus, 15, { min: 0 }),
         pauseNegativeXp,
         dayTargets,
         dateOverrides,
@@ -436,16 +438,30 @@ export function SettingsModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs text-slate-300">
-              Gemini API Key (Optional — for Mai Sensei tips)
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="text-xs text-slate-300">
+                Temporary Gemini API Key (Optional)
+              </label>
+              <span
+                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                  serverGeminiConfigured
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                }`}
+              >
+                {serverGeminiConfigured ? 'Server key configured' : 'Server key not set'}
+              </span>
+            </div>
             <input
               type="password"
               value={geminiApiKey}
               onChange={(e) => setGeminiApiKey(e.target.value)}
-              placeholder="AIza... (or set GEMINI_API_KEY in .env)"
+              placeholder="AIza... (temporary, memory-only)"
               className="w-full rounded-xl border border-slate-700 bg-[#0d1117] px-3 py-2 text-xs text-white"
             />
+            <p className="mt-1 text-[10px] text-slate-500">
+              Kept in memory only for this tab session — never saved to localStorage, backups, or cloud, and cleared on refresh.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 border-t border-slate-800 pt-3 sm:grid-cols-4">
@@ -587,7 +603,7 @@ export function SettingsModal({
                       onChange={(e) =>
                         setDayTargets((prev) => ({
                           ...prev,
-                          [d.key]: Math.max(1, Number(e.target.value) || 1),
+                          [d.key]: parseNumericInput(e.target.value, 1, { min: 1 }),
                         }))
                       }
                       className="mt-1 w-full bg-transparent text-center font-mono-num text-xs font-bold text-white focus:outline-none"

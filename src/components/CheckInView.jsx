@@ -51,10 +51,12 @@ export default function CheckInView({
   }
 
   const allColumns = state.sections.flatMap((sec) =>
-    (sec.items || []).map((item) => ({
-      section: sec,
-      item,
-    }))
+    (sec.items || [])
+      .filter((item) => !item.archived)
+      .map((item) => ({
+        section: sec,
+        item,
+      }))
   );
 
   const savedOrder = Array.isArray(state.checkInColumnOrder)

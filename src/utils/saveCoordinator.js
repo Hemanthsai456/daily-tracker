@@ -7,6 +7,7 @@ export const SAVE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
  */
 export function createSaveCoordinator({
   saveFn,
+  canSave = () => true,
   onSuccess,
   onUnauthorized,
   onConflict,
@@ -58,7 +59,7 @@ export function createSaveCoordinator({
   }
 
   function scheduleDebouncedSave(delayMs = 100) {
-    if (!dirty) return;
+    if (!dirty || !canSave()) return;
     if (debounceTimer !== null) cancelScheduleFn(debounceTimer);
     debounceTimer = scheduleFn(() => {
       debounceTimer = null;
@@ -68,6 +69,7 @@ export function createSaveCoordinator({
 
   async function flush({ manual = false } = {}) {
     if (!dirty || !latestPayload) return false;
+    if (!canSave()) return false;
     if (inFlight) return false;
 
     if (manual) {

@@ -20,8 +20,6 @@ export function createDefaultState() {
       remindersEnabled: true,
     },
     settings: {
-      githubToken: '',
-      geminiApiKey: '',
       autoSyncOnLoad: false,
     },
     rules: {

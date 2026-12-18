@@ -26,15 +26,22 @@ import {
   COLOR_THEMES,
   DEFAULT_RULES,
   FREQUENCY_OPTIONS,
-  getChecksForDate,
-  getItemProgress,
+  applyDecrementItem,
+  applyIncrementItem,
+  applyToggleDate,
+  archiveQuestItem,
   getMaiSenseiStatus,
   getMinChecksForDate,
   getTodayKey,
   normalizeState,
   recomputeTotalXp,
+  restoreQuestItem,
 } from './utils/trackerHelpers';
 import { createSaveCoordinator } from './utils/saveCoordinator';
+import {
+  resolveKeepLocalVersion,
+  resolveLoadCloudVersion,
+} from './utils/syncEngine';
 
 const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
 const UNSAVED_FLAG_KEY = 'mai_tracker_unsaved_v1';
@@ -61,18 +68,32 @@ export default function App() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saveRetrying, setSaveRetrying] = useState(false);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [ephemeralGeminiKey, setEphemeralGeminiKey] = useState('');
+  const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
 
   const lastNotifiedDateRef = useRef('');
   const dirtyRef = useRef(false);
   const autoSyncedRef = useRef(false);
   const authTokenRef = useRef(authToken);
   authTokenRef.current = authToken;
-  const serverVersionRef = useRef(1);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const unsavedConflictRef = useRef(unsavedConflict);
+  unsavedConflictRef.current = unsavedConflict;
+  const serverVersionRef = useRef(null);
+  const getSeqRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
+  const lastRefreshAtRef = useRef(0);
   const saveCoordinatorRef = useRef(null);
 
   if (!saveCoordinatorRef.current) {
     saveCoordinatorRef.current = createSaveCoordinator({
+      canSave: () => serverVersionRef.current !== null,
       saveFn: async (payload) => {
+        if (serverVersionRef.current === null) {
+          throw new Error('Waiting for initial server version');
+        }
         const res = await fetch(apiUrl('/api/state'), {
           method: 'PUT',
           headers: {
@@ -80,7 +101,7 @@ export default function App() {
             Authorization: `Bearer ${authTokenRef.current}`,
           },
           body: JSON.stringify({
-            state: payload,
+            state: normalizeState(payload),
             expectedVersion: serverVersionRef.current,
           }),
           keepalive: true,
@@ -106,12 +127,26 @@ export default function App() {
           'Session expired while saving. Sign in again — your unsaved changes are preserved locally.'
         );
       },
-      onConflict: () => {
+      onConflict: (result) => {
+        const srvVer =
+          typeof result?.data?.currentVersion === 'number'
+            ? result.data.currentVersion
+            : serverVersionRef.current ?? 1;
+        serverVersionRef.current = srvVer;
+        const srvState = result?.data?.serverState
+          ? normalizeState(result.data.serverState)
+          : null;
         dirtyRef.current = true;
         localStorage.setItem(UNSAVED_FLAG_KEY, '1');
         setSaveRetrying(false);
+        setUnsavedConflict({
+          serverState: srvState,
+          serverVersion: srvVer,
+          updatedAt: result?.data?.updatedAt || null,
+          reason: 'version_conflict',
+        });
         setSaveError(
-          'Version conflict: newer data exists on the server. Your local changes are preserved.'
+          `Version conflict (cloud is at v${srvVer}). Choose how to resolve below — your local changes are preserved.`
         );
       },
       onError: ({ willRetry }) => {
@@ -198,7 +233,14 @@ export default function App() {
     if (!authToken) return;
     let cancelled = false;
 
-    async function loadFromServer() {
+    async function loadFromServer({ isBackground = false } = {}) {
+      if (refreshInFlightRef.current) return;
+      if (isBackground && Date.now() - lastRefreshAtRef.current < 1500) return;
+
+      refreshInFlightRef.current = true;
+      lastRefreshAtRef.current = Date.now();
+      const reqSeq = ++getSeqRef.current;
+
       try {
         const [res, healthRes] = await Promise.all([
           fetch(apiUrl('/api/state'), {
@@ -209,6 +251,8 @@ export default function App() {
             headers: { Authorization: `Bearer ${authToken}` },
           }).catch(() => null),
         ]);
+        if (cancelled || reqSeq !== getSeqRef.current) return;
+
         if (res.status === 401) {
           const errData = await res.json().catch(() => ({}));
           handleSessionExpired(
@@ -220,15 +264,16 @@ export default function App() {
         }
         if (!res.ok) throw new Error('API unavailable');
         const envelope = await res.json();
+        if (cancelled || reqSeq !== getSeqRef.current) return;
+
+        const serverVersion = typeof envelope?.version === 'number' ? envelope.version : 1;
         const raw = envelope && envelope.state && typeof envelope.version === 'number' ? envelope.state : envelope;
-        if (typeof envelope?.version === 'number') {
-          serverVersionRef.current = envelope.version;
-        }
         const normalized = normalizeState(raw);
 
         if (healthRes && healthRes.ok) {
           const h = await healthRes.json();
           setPersistenceMode(h.persistenceMode || '');
+          setServerGeminiConfigured(Boolean(h.geminiConfigured));
           if (h.isServerless && (h.persistenceMode === 'ephemeral-tmp' || h.persistenceMode === 'unavailable')) {
             setPersistenceWarning(
               h.persistenceError || 'Durable cloud storage is currently unavailable.'
@@ -238,11 +283,55 @@ export default function App() {
           }
         }
 
+        // If local state is currently dirty, NEVER overwrite it — detect conflicts even on initial startup
+        if (dirtyRef.current) {
+          if (serverVersionRef.current === null) {
+            serverVersionRef.current = serverVersion;
+            if (JSON.stringify(stateRef.current) === JSON.stringify(normalized)) {
+              dirtyRef.current = false;
+              saveCoordinatorRef.current.markClean(normalized);
+              localStorage.removeItem(UNSAVED_FLAG_KEY);
+              setUnsavedConflict(null);
+              setSaveError('');
+              setState(normalized);
+              localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(normalized));
+            } else if (!hasUserData(normalized)) {
+              saveCoordinatorRef.current.flush({ manual: true });
+            } else {
+              setUnsavedConflict({
+                serverState: normalized,
+                serverVersion,
+                updatedAt: envelope?.updatedAt || null,
+                reason: 'unsaved_local',
+              });
+              setSaveError(
+                `Unsaved local changes differ from cloud (v${serverVersion}). Choose how to resolve below.`
+              );
+            }
+          } else if (
+            serverVersion !== serverVersionRef.current &&
+            JSON.stringify(stateRef.current) !== JSON.stringify(normalized)
+          ) {
+            serverVersionRef.current = serverVersion;
+            setUnsavedConflict({
+              serverState: normalized,
+              serverVersion,
+              updatedAt: envelope?.updatedAt || null,
+              reason: 'remote_changed_while_dirty',
+            });
+            setSaveError(
+              `Cloud data updated (v${serverVersion}) while you have unsaved edits. Choose how to resolve below.`
+            );
+          }
+          return;
+        }
+
+        serverVersionRef.current = serverVersion;
         const cachedRaw = localStorage.getItem(LOCAL_CACHE_KEY);
         const cached = cachedRaw ? normalizeState(JSON.parse(cachedRaw)) : null;
         const hasUnsavedLocal = localStorage.getItem(UNSAVED_FLAG_KEY) === '1';
 
-        if (!cancelled) {
+        if (!cancelled && reqSeq === getSeqRef.current) {
           if (hasUnsavedLocal && cached && Array.isArray(cached.sections)) {
             if (JSON.stringify(cached) === JSON.stringify(normalized)) {
               dirtyRef.current = false;
@@ -250,6 +339,7 @@ export default function App() {
               localStorage.removeItem(UNSAVED_FLAG_KEY);
               setUnsavedConflict(null);
               setState(normalized);
+              localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(normalized));
             } else if (!hasUserData(normalized)) {
               dirtyRef.current = true;
               saveCoordinatorRef.current.markDirty(cached);
@@ -259,7 +349,12 @@ export default function App() {
               // Preserve unsaved local changes without silently overwriting either side
               dirtyRef.current = false;
               saveCoordinatorRef.current.markClean(cached);
-              setUnsavedConflict({ serverState: normalized });
+              setUnsavedConflict({
+                serverState: normalized,
+                serverVersion,
+                updatedAt: envelope?.updatedAt || null,
+                reason: 'unsaved_local',
+              });
               setState(cached);
             }
           } else if (!hasUserData(normalized) && cached && hasUserData(cached)) {
@@ -276,21 +371,53 @@ export default function App() {
           }
         }
       } catch {
-        if (!cancelled) {
-          const cached = localStorage.getItem(LOCAL_CACHE_KEY);
-          if (cached) setState(normalizeState(JSON.parse(cached)));
+        if (!cancelled && !stateRef.current) {
+          const cachedRaw = localStorage.getItem(LOCAL_CACHE_KEY);
+          if (cachedRaw) {
+            const restored = normalizeState(JSON.parse(cachedRaw));
+            const hasUnsaved = localStorage.getItem(UNSAVED_FLAG_KEY) === '1';
+            if (hasUnsaved) {
+              dirtyRef.current = true;
+              saveCoordinatorRef.current.markDirty(restored);
+              setSaveError(
+                'Cloud storage unreachable — your unsaved edits are preserved locally and pending sync.'
+              );
+            }
+            setState(restored);
+          }
         }
+      } finally {
+        refreshInFlightRef.current = false;
       }
     }
 
-    loadFromServer();
+    loadFromServer({ isBackground: false });
     const onFocus = () => {
-      if (!dirtyRef.current) loadFromServer();
+      loadFromServer({ isBackground: true });
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadFromServer({ isBackground: true });
+      }
+    };
+    const onOnline = () => {
+      if (serverVersionRef.current === null) {
+        loadFromServer({ isBackground: false });
+      } else if (dirtyRef.current && !unsavedConflictRef.current) {
+        saveCoordinatorRef.current?.flush({ manual: true });
+      } else {
+        loadFromServer({ isBackground: true });
+      }
+    };
+
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
     return () => {
       cancelled = true;
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
     };
   }, [authToken]);
 
@@ -430,134 +557,65 @@ export default function App() {
   }
 
   function handleIncrementItem(sectionId, itemId) {
+    const current = stateRef.current;
+    if (!current) return;
     const today = getTodayKey();
-    let justCompleted = false;
-    let xpDelta = 0;
-    let afterChecks = 0;
-
-    updateTrackerState((prev) => {
-      const beforeChecks = getChecksForDate(prev.sections, today);
-      const nextSections = prev.sections.map((sec) => {
-        if (sec.id !== sectionId) return sec;
-        return {
-          ...sec,
-          items: sec.items.map((it) => {
-            if (it.id !== itemId) return it;
-            const before = getItemProgress(it).isComplete;
-            const prevCount = it.completedDates?.[today] || 0;
-            const updated = {
-              ...it,
-              completedDates: { ...it.completedDates, [today]: prevCount + 1 },
-            };
-            const after = getItemProgress(updated).isComplete;
-            if (!before && after) justCompleted = true;
-            return updated;
-          }),
-        };
-      });
-
-      afterChecks = getChecksForDate(nextSections, today);
-      xpDelta = calcDailyXp(afterChecks) - calcDailyXp(beforeChecks);
-
-      return {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES, prev.profile?.startDate),
-        },
-        sections: nextSections,
-      };
-    });
-
-    const minChecks = getMinChecksForDate(state?.rules || DEFAULT_RULES, today);
+    const { nextState, xpDelta, afterChecks, justCompleted, minChecks } = applyIncrementItem(
+      current,
+      sectionId,
+      itemId,
+      today
+    );
+    updateTrackerState(() => nextState);
     if (justCompleted) fireConfetti();
-    if (afterChecks < minChecks) {
-      showToast(`+${xpDelta} XP (${afterChecks}/${minChecks} checks today)`);
-    } else {
-      showToast(`+${xpDelta} XP (${afterChecks} checks today)`);
-    }
+    const sign = xpDelta > 0 ? '+' : '';
+    showToast(
+      afterChecks < minChecks
+        ? `${sign}${xpDelta} XP (${afterChecks}/${minChecks} checks today)`
+        : `${sign}${xpDelta} XP (${afterChecks} checks today)`
+    );
   }
 
   function handleDecrementItem(sectionId, itemId) {
+    const current = stateRef.current;
+    if (!current) return;
     const today = getTodayKey();
-    updateTrackerState((prev) => {
-      const beforeChecks = getChecksForDate(prev.sections, today);
-      const nextSections = prev.sections.map((sec) => {
-        if (sec.id !== sectionId) return sec;
-        return {
-          ...sec,
-          items: sec.items.map((it) => {
-            if (it.id !== itemId) return it;
-            const prevCount = it.completedDates?.[today] || 0;
-            if (prevCount <= 0) return it;
-            return {
-              ...it,
-              completedDates: { ...it.completedDates, [today]: prevCount - 1 },
-            };
-          }),
-        };
-      });
-      const afterChecks = getChecksForDate(nextSections, today);
-      const xpDelta = calcDailyXp(afterChecks) - calcDailyXp(beforeChecks);
-      return {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES, prev.profile?.startDate),
-        },
-        sections: nextSections,
-      };
-    });
+    const { nextState, xpDelta, afterChecks, minChecks } = applyDecrementItem(
+      current,
+      sectionId,
+      itemId,
+      today
+    );
+    updateTrackerState(() => nextState);
+    if (xpDelta !== 0) {
+      const sign = xpDelta > 0 ? '+' : '';
+      showToast(
+        afterChecks < minChecks
+          ? `${sign}${xpDelta} XP (${afterChecks}/${minChecks} checks today)`
+          : `${sign}${xpDelta} XP (${afterChecks} checks today)`
+      );
+    }
   }
 
   function handleToggleDate(sectionId, itemId, dateKey) {
-    let xpDelta = 0;
-    let afterChecks = 0;
-    const isToday = dateKey === getTodayKey();
-
-    updateTrackerState((prev) => {
-      const beforeChecks = getChecksForDate(prev.sections, dateKey);
-      const nextSections = prev.sections.map((sec) => {
-        if (sec.id !== sectionId) return sec;
-        return {
-          ...sec,
-          items: sec.items.map((it) => {
-            if (it.id !== itemId) return it;
-            const current = it.completedDates?.[dateKey] || 0;
-            return {
-              ...it,
-              completedDates: {
-                ...it.completedDates,
-                [dateKey]: current > 0 ? 0 : 1,
-              },
-            };
-          }),
-        };
-      });
-      afterChecks = getChecksForDate(nextSections, dateKey);
-      xpDelta =
-        calcDailyXp(afterChecks, prev.rules || DEFAULT_RULES, dateKey) -
-        calcDailyXp(beforeChecks, prev.rules || DEFAULT_RULES, dateKey);
-      return {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          xp: recomputeTotalXp(nextSections, prev.rules || DEFAULT_RULES, prev.profile?.startDate),
-        },
-        sections: nextSections,
-      };
-    });
-
-    if (isToday) {
-      const minChecks = getMinChecksForDate(state?.rules || DEFAULT_RULES, today);
-      if (xpDelta !== 0) {
-        const sign = xpDelta > 0 ? '+' : '';
-        showToast(
-          afterChecks < minChecks
-            ? `${sign}${xpDelta} XP (${afterChecks}/${minChecks} checks today)`
-            : `${sign}${xpDelta} XP (${afterChecks} checks today)`
-        );
-      }
+    const current = stateRef.current;
+    if (!current) return;
+    const today = getTodayKey();
+    const { nextState, xpDelta, afterChecks, minChecks, isToday } = applyToggleDate(
+      current,
+      sectionId,
+      itemId,
+      dateKey,
+      today
+    );
+    updateTrackerState(() => nextState);
+    if (isToday && xpDelta !== 0) {
+      const sign = xpDelta > 0 ? '+' : '';
+      showToast(
+        afterChecks < minChecks
+          ? `${sign}${xpDelta} XP (${afterChecks}/${minChecks} checks today)`
+          : `${sign}${xpDelta} XP (${afterChecks} checks today)`
+      );
     }
   }
 
@@ -577,18 +635,13 @@ export default function App() {
   }
 
   function handleDeleteItem(sectionId, itemId) {
-    updateTrackerState((prev) => ({
-      ...prev,
-      sections: prev.sections.map((sec) =>
-        sec.id !== sectionId
-          ? sec
-          : {
-              ...sec,
-              items: sec.items.filter((it) => it.id !== itemId),
-            }
-      ),
-    }));
-    showToast('Removed');
+    updateTrackerState((prev) => archiveQuestItem(prev, sectionId, itemId));
+    showToast('Quest archived (history & XP preserved)');
+  }
+
+  function handleRestoreItem(sectionId, itemId) {
+    updateTrackerState((prev) => restoreQuestItem(prev, sectionId, itemId));
+    showToast('Quest restored');
   }
 
   function handleToggleSubItem(sectionId, itemId, subId) {
@@ -741,8 +794,10 @@ export default function App() {
   }
 
   function handleSaveSettings({ hunterName, geminiApiKey, rules }) {
+    setEphemeralGeminiKey(String(geminiApiKey || '').trim());
     updateTrackerState((prev) => {
       const nextRules = rules || prev.rules || DEFAULT_RULES;
+      const { geminiApiKey: _omit, ...safeSettings } = prev.settings || {};
       return {
         ...prev,
         profile: {
@@ -750,7 +805,7 @@ export default function App() {
           hunterName: hunterName || 'Hemanth',
           xp: recomputeTotalXp(prev.sections, nextRules, prev.profile?.startDate),
         },
-        settings: { ...prev.settings, geminiApiKey },
+        settings: safeSettings,
         rules: nextRules,
       };
     });
@@ -758,7 +813,8 @@ export default function App() {
   }
 
   function handleExportJson() {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
+    const sanitized = normalizeState(state);
+    const blob = new Blob([JSON.stringify(sanitized, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
@@ -773,14 +829,39 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(reader.result);
-        if (!Array.isArray(parsed.sections)) throw new Error('Invalid backup');
-        setState(parsed);
-        showToast('Backup imported!');
+        if (
+          !parsed ||
+          typeof parsed !== 'object' ||
+          !Array.isArray(parsed.sections) ||
+          parsed.sections.some((s) => !s || typeof s !== 'object' || !s.id || !Array.isArray(s.items))
+        ) {
+          throw new Error('Invalid backup structure');
+        }
+        const sanitized = normalizeState(parsed);
+        dirtyRef.current = true;
+        localStorage.setItem(UNSAVED_FLAG_KEY, '1');
+        localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(sanitized));
+        saveCoordinatorRef.current.markDirty(sanitized);
+        setUnsavedConflict(null);
+        setState(sanitized);
+
+        if (serverVersionRef.current !== null && authTokenRef.current) {
+          const saved = await saveCoordinatorRef.current.flush({ manual: true });
+          if (saved) {
+            showToast('Backup imported and saved to cloud!');
+          } else {
+            showToast('Backup imported locally — pending cloud sync.');
+          }
+        } else {
+          showToast('Backup imported locally — pending cloud sync.');
+        }
       } catch {
-        showToast('Invalid JSON backup file');
+        showToast('Invalid JSON backup file — current state preserved.');
+      } finally {
+        e.target.value = '';
       }
     };
     reader.readAsText(file);
@@ -829,8 +910,11 @@ export default function App() {
 
   const filteredItems = activeSection
     ? (activeSection.items || []).filter(
-        (it) => freqFilter === 'all' || it.frequency === freqFilter
+        (it) => !it.archived && (freqFilter === 'all' || it.frequency === freqFilter)
       )
+    : [];
+  const archivedSectionItems = activeSection
+    ? (activeSection.items || []).filter((it) => Boolean(it.archived))
     : [];
 
   return (
@@ -893,35 +977,134 @@ export default function App() {
           {unsavedConflict && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
               <span>
-                <strong>Unsaved Local Changes Preserved:</strong> Your session expired before syncing. Keep your local edits or load the cloud version?
+                <strong>
+                  {unsavedConflict.reason === 'version_conflict' || unsavedConflict.reason === 'remote_changed_while_dirty'
+                    ? `Sync Conflict (Cloud v${unsavedConflict.serverVersion ?? '?'}):`
+                    : 'Unsaved Local Changes Preserved:'}
+                </strong>{' '}
+                Your local state differs from the cloud version. Both versions are preserved until you choose.
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    dirtyRef.current = true;
-                    saveCoordinatorRef.current.markDirty(state);
-                    setUnsavedConflict(null);
-                    setState((prev) => ({ ...prev }));
+                  disabled={resolvingConflict}
+                  onClick={async () => {
+                    if (resolvingConflict) return;
+                    const srvVer = unsavedConflict.serverVersion ?? serverVersionRef.current ?? 1;
+                    const okConfirm = window.confirm(
+                      `Keep this device's version? This will back up the cloud state (v${srvVer}) locally and replace the cloud version.`
+                    );
+                    if (!okConfirm) return;
+                    setResolvingConflict(true);
+                    try {
+                      const outcome = await resolveKeepLocalVersion({
+                        storage: localStorage,
+                        localState: state,
+                        conflict: {
+                          serverState: unsavedConflict.serverState,
+                          serverVersion: srvVer,
+                          updatedAt: unsavedConflict.updatedAt,
+                        },
+                        normalizeFn: normalizeState,
+                        putStateFn: async (st, expVer) => {
+                          const res = await fetch(apiUrl('/api/state'), {
+                            method: 'PUT',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${authToken}`,
+                            },
+                            body: JSON.stringify({ state: st, expectedVersion: expVer }),
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          return { ok: res.ok, status: res.status, data };
+                        },
+                      });
+                      if (outcome.status === 'backup_failed') {
+                        showToast(`Cannot proceed: cloud backup failed (${outcome.error}).`);
+                      } else if (outcome.status === 'unauthorized') {
+                        handleSessionExpired('Session expired. Sign in again — your local changes are preserved.');
+                      } else if (outcome.status === 'conflict') {
+                        serverVersionRef.current = outcome.conflict.serverVersion;
+                        setUnsavedConflict({ ...outcome.conflict, reason: 'version_conflict' });
+                        setSaveError(`Another update arrived (v${outcome.conflict.serverVersion}). Please choose again.`);
+                      } else if (outcome.status === 'error') {
+                        setSaveError(outcome.error);
+                      } else if (outcome.status === 'saved') {
+                        serverVersionRef.current = outcome.version;
+                        dirtyRef.current = false;
+                        saveCoordinatorRef.current.markClean(state);
+                        localStorage.removeItem(UNSAVED_FLAG_KEY);
+                        localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(state));
+                        setUnsavedConflict(null);
+                        setSaveError('');
+                        showToast(`Saved device version to cloud (v${outcome.version})`);
+                      }
+                    } finally {
+                      setResolvingConflict(false);
+                    }
                   }}
-                  className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                  className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
                 >
-                  Save Local to Cloud
+                  {resolvingConflict ? 'Resolving...' : "Keep This Device's Version"}
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    const srvState = unsavedConflict.serverState;
-                    dirtyRef.current = false;
-                    saveCoordinatorRef.current.markClean(srvState);
-                    setSaveError('');
-                    setSaveRetrying(false);
-                    localStorage.removeItem(UNSAVED_FLAG_KEY);
-                    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(srvState));
-                    setUnsavedConflict(null);
-                    setState(srvState);
+                  disabled={resolvingConflict}
+                  onClick={async () => {
+                    if (resolvingConflict) return;
+                    const srvVer = unsavedConflict.serverVersion ?? serverVersionRef.current ?? 1;
+                    const okConfirm = window.confirm(
+                      `Load the latest cloud version? Your local edits will be backed up locally before replacing.`
+                    );
+                    if (!okConfirm) return;
+                    setResolvingConflict(true);
+                    try {
+                      const outcome = await resolveLoadCloudVersion({
+                        storage: localStorage,
+                        localState: state,
+                        localVersion: serverVersionRef.current,
+                        conflict: {
+                          serverState: unsavedConflict.serverState,
+                          serverVersion: srvVer,
+                          updatedAt: unsavedConflict.updatedAt,
+                        },
+                        fetchLatestStateFn: async () => {
+                          const res = await fetch(apiUrl('/api/state'), {
+                            cache: 'no-store',
+                            headers: { Authorization: `Bearer ${authToken}` },
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          return { ok: res.ok, status: res.status, data };
+                        },
+                        normalizeFn: normalizeState,
+                      });
+                      if (outcome.status === 'unauthorized') {
+                        handleSessionExpired('Session expired. Sign in again — your local changes are preserved.');
+                        return;
+                      }
+                      if (outcome.status === 'fetch_failed') {
+                        showToast(`Cannot load cloud version: ${outcome.error}`);
+                        return;
+                      }
+                      if (outcome.status === 'backup_failed') {
+                        showToast(`Cannot proceed: local backup failed (${outcome.error}).`);
+                        return;
+                      }
+                      serverVersionRef.current = outcome.version;
+                      dirtyRef.current = false;
+                      saveCoordinatorRef.current.markClean(outcome.state);
+                      setSaveError('');
+                      setSaveRetrying(false);
+                      localStorage.removeItem(UNSAVED_FLAG_KEY);
+                      localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(outcome.state));
+                      setUnsavedConflict(null);
+                      setState(outcome.state);
+                      showToast(`Loaded cloud version (v${outcome.version})`);
+                    } finally {
+                      setResolvingConflict(false);
+                    }
                   }}
-                  className="rounded-lg border border-slate-600 bg-[#0d1117] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white"
+                  className="rounded-lg border border-slate-600 bg-[#0d1117] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white disabled:opacity-50"
                 >
                   Load Cloud Version
                 </button>
@@ -980,6 +1163,7 @@ export default function App() {
             <RemindersView
               state={state}
               authToken={authToken}
+              ephemeralGeminiKey={ephemeralGeminiKey}
               onUpdateProfile={(patch) =>
                 updateTrackerState((prev) => ({
                   ...prev,
@@ -1087,6 +1271,30 @@ export default function App() {
                   ))}
                 </div>
               )}
+              {archivedSectionItems.length > 0 && (
+                <div className="clean-panel rounded-2xl p-4">
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Archived Quests ({archivedSectionItems.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {archivedSectionItems.map((arch) => (
+                      <div
+                        key={arch.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0d1117] px-3 py-2 text-xs"
+                      >
+                        <span className="truncate text-slate-300">{arch.title}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreItem(activeSection.id, arch.id)}
+                          className="shrink-0 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                        >
+                          Restore
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1108,6 +1316,8 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         state={state}
+        ephemeralGeminiKey={ephemeralGeminiKey}
+        serverGeminiConfigured={serverGeminiConfigured}
         onClose={() => setSettingsOpen(false)}
         onSaveSettings={handleSaveSettings}
         onExportJson={handleExportJson}
@@ -1127,6 +1337,7 @@ export default function App() {
         onOpenChange={setMaiOpen}
         state={state}
         authToken={authToken}
+        ephemeralGeminiKey={ephemeralGeminiKey}
         onUpdateMaiChat={(nextMaiChat) =>
           updateTrackerState((prev) => ({
             ...prev,

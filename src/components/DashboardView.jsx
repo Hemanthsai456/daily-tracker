@@ -21,7 +21,7 @@ export default function DashboardView({
   syncingAll,
 }) {
   const allItems = state.sections.flatMap((sec) =>
-    (sec.items || []).map((it) => ({ ...it, section: sec }))
+    (sec.items || []).filter((it) => !it.archived).map((it) => ({ ...it, section: sec }))
   );
 
   const dailyItems = allItems.filter((it) => it.frequency === 'daily');
@@ -197,6 +197,7 @@ export default function DashboardView({
                 let weekCurrent = 0;
                 let weekTarget = 0;
                 for (const it of sec.items || []) {
+                  if (it.archived) continue;
                   const target = Math.max(1, Number(it.target) || 1);
                   const itemWeekTarget = it.frequency === 'daily' ? target * 7 : target;
                   const itemWeekDone = weekKeys.reduce(

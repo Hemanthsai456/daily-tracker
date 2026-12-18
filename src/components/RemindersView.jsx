@@ -3,11 +3,12 @@ import { Bell, Clock, Send, Sparkles } from 'lucide-react';
 import { apiUrl } from '../utils/api';
 import {
   MIN_DAILY_CHECKS_FOR_XP,
+  buildAiTrackerContext,
   getMaiSenseiStatus,
   getRankInfo,
 } from '../utils/trackerHelpers';
 
-export default function RemindersView({ state, authToken, onUpdateProfile }) {
+export default function RemindersView({ state, authToken, ephemeralGeminiKey = '', onUpdateProfile }) {
   const mai = getMaiSenseiStatus(state.sections, state.rules, state.profile?.startDate);
   const rank = getRankInfo(state.profile?.xp || 0);
 
@@ -51,12 +52,15 @@ export default function RemindersView({ state, authToken, onUpdateProfile }) {
     setLoading(true);
     setError('');
     try {
-      const summary = state.sections.map((sec) => ({
-        section: sec.name,
-        items: (sec.items || []).map((it) => ({
-          title: it.title,
-          frequency: it.frequency,
-          target: it.target,
+      const fullContext = buildAiTrackerContext(state);
+      const summary = fullContext.sections.map((sec) => ({
+        section: sec.section,
+        items: sec.quests.map((q) => ({
+          title: q.title,
+          frequency: q.frequency,
+          progress: q.progress,
+          totalDaysLogged: q.totalDaysLogged,
+          monthlyCompletedDays: q.monthlyCompletedDays,
         })),
       }));
 
@@ -69,11 +73,12 @@ export default function RemindersView({ state, authToken, onUpdateProfile }) {
         body: JSON.stringify({
           message: text,
           history: nextHistory,
-          todayChecks: mai.todayChecks,
-          lowDays: mai.lowDays,
-          rankInfo: rank,
+          todayChecks: fullContext.todayChecks,
+          lowDays: fullContext.lowDaysStreak,
+          rankInfo: fullContext.rank,
+          fullContext,
           summary,
-          userApiKey: state.settings?.geminiApiKey || '',
+          userApiKey: ephemeralGeminiKey || '',
         }),
       });
       const data = await res.json();

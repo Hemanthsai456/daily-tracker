@@ -1,5 +1,14 @@
 export const TRACKER_BASELINE_DATE = '2026-12-14';
 
+export function parseNumericInput(value, fallback, { min = -Infinity, max = Infinity } = {}) {
+  if (value === '' || value === null || value === undefined || typeof value === 'boolean') {
+    return fallback;
+  }
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 export function formatDateKey(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -11,9 +20,17 @@ export function getTodayKey() {
   return formatDateKey(new Date());
 }
 
+export function getEffectiveBaseline(startDate) {
+  if (typeof startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && startDate > TRACKER_BASELINE_DATE) {
+    return startDate;
+  }
+  return TRACKER_BASELINE_DATE;
+}
+
 export function isDateCounted(dateKey, { baseline = TRACKER_BASELINE_DATE, todayKey = getTodayKey() } = {}) {
   if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
-  if (baseline && dateKey < baseline) return false;
+  const effectiveBaseline = getEffectiveBaseline(baseline);
+  if (dateKey < effectiveBaseline) return false;
   if (todayKey && dateKey > todayKey) return false;
   return true;
 }
@@ -32,9 +49,10 @@ export function getMonthlyDateRange(
   monthIndex,
   { baseline = TRACKER_BASELINE_DATE, todayKey = getTodayKey() } = {}
 ) {
+  const effectiveBaseline = getEffectiveBaseline(baseline);
   const monthStart = formatDateKey(new Date(year, monthIndex, 1));
   const monthEnd = formatDateKey(new Date(year, monthIndex + 1, 0));
-  const startDate = baseline && monthStart < baseline ? baseline : monthStart;
+  const startDate = monthStart < effectiveBaseline ? effectiveBaseline : monthStart;
   const endDate = todayKey && monthEnd > todayKey ? todayKey : monthEnd;
   if (startDate > monthEnd || startDate > endDate) {
     return { startDate: null, endDate: null, totalDays: 0, monthStart, monthEnd };
@@ -52,9 +70,10 @@ export function getYearlyDateRange(
   year,
   { baseline = TRACKER_BASELINE_DATE, todayKey = getTodayKey() } = {}
 ) {
+  const effectiveBaseline = getEffectiveBaseline(baseline);
   const yearStart = `${year}-01-01`;
   const yearEnd = `${year}-12-31`;
-  const startDate = baseline && yearStart < baseline ? baseline : yearStart;
+  const startDate = yearStart < effectiveBaseline ? effectiveBaseline : yearStart;
   const endDate = todayKey && yearEnd > todayKey ? todayKey : yearEnd;
   if (startDate > yearEnd || startDate > endDate) {
     return { startDate: null, endDate: null, totalDays: 0, yearStart, yearEnd };
@@ -386,9 +405,11 @@ export function normalizeState(data) {
   }
 
   const rules = data.rules || DEFAULT_RULES;
-  const startDate = data.profile?.startDate || TRACKER_BASELINE_DATE;
+  const startDate = getEffectiveBaseline(data.profile?.startDate);
+  const { geminiApiKey: _omitGeminiKey, githubToken: _omitGithubToken, ...safeSettings } = data.settings || {};
   return {
     ...data,
+    settings: safeSettings,
     profile: {
       ...data.profile,
       xp: recomputeTotalXp(sections, rules, startDate),
@@ -439,7 +460,7 @@ export function getMinChecksForDate(rules = DEFAULT_RULES, dateKey = getTodayKey
     const start = ov.startDate;
     const end = ov.endDate || ov.startDate;
     if (start && dateKey >= start && dateKey <= end) {
-      return Math.max(1, Number(ov.minChecks) || 1);
+      return parseNumericInput(ov.minChecks, 1, { min: 1 });
     }
   }
   const [y, m, d] = dateKey.split('-').map(Number);
@@ -447,10 +468,10 @@ export function getMinChecksForDate(rules = DEFAULT_RULES, dateKey = getTodayKey
     const dayKey = WEEKDAY_KEYS[new Date(y, m - 1, d).getDay()];
     const dayVal = r.dayTargets?.[dayKey];
     if (dayVal !== undefined && dayVal !== null && dayVal !== '') {
-      return Math.max(1, Number(dayVal) || 1);
+      return parseNumericInput(dayVal, 1, { min: 1 });
     }
   }
-  return Math.max(1, Number(r.minDailyChecks) || DEFAULT_RULES.minDailyChecks);
+  return parseNumericInput(r.minDailyChecks, DEFAULT_RULES.minDailyChecks, { min: 1 });
 }
 
 export const MIN_DAILY_CHECKS_FOR_XP = 5;
@@ -472,10 +493,10 @@ export function getXpBreakdown(
   startDate = TRACKER_BASELINE_DATE
 ) {
   const r = rules || DEFAULT_RULES;
-  const xpNormal = Number(r.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
-  const xpBelow = Number(r.xpBelowMin) ?? DEFAULT_RULES.xpBelowMin;
-  const penalty1 = Number(r.missedDayPenalty1) ?? 10;
-  const penalty2Plus = Number(r.missedDayPenalty2Plus) ?? 15;
+  const xpNormal = parseNumericInput(r.xpPerCheck, DEFAULT_RULES.xpPerCheck, { min: 0 });
+  const xpBelow = parseNumericInput(r.xpBelowMin, DEFAULT_RULES.xpBelowMin, { min: 0 });
+  const penalty1 = parseNumericInput(r.missedDayPenalty1, 10, { min: 0 });
+  const penalty2Plus = parseNumericInput(r.missedDayPenalty2Plus, 15, { min: 0 });
   const paused = Boolean(r.pauseNegativeXp);
 
   const todayKey = getTodayKey();
@@ -497,8 +518,9 @@ export function getXpBreakdown(
 
   let penaltyXp = 0;
   const missedDays = [];
-  if (!paused && startDate && startDate < todayKey) {
-    const [sy, sm, sd] = startDate.split('-').map(Number);
+  const effectiveStartDate = getEffectiveBaseline(startDate);
+  if (!paused && effectiveStartDate < todayKey) {
+    const [sy, sm, sd] = effectiveStartDate.split('-').map(Number);
     const [ty, tm, td] = todayKey.split('-').map(Number);
     const cursor = new Date(sy, sm - 1, sd);
     const todayDate = new Date(ty, tm - 1, td);
@@ -652,11 +674,12 @@ export function getMaiSenseiStatus(
   rules = DEFAULT_RULES,
   startDate = TRACKER_BASELINE_DATE
 ) {
+  const effectiveBaseline = getEffectiveBaseline(startDate);
   const todayKey = getTodayKey();
   const minChecks = getMinChecksForDate(rules, todayKey);
-  const strictDays = Number(rules?.strictAfterLowDays) || DEFAULT_RULES.strictAfterLowDays;
+  const strictDays = parseNumericInput(rules?.strictAfterLowDays, DEFAULT_RULES.strictAfterLowDays, { min: 1 });
   const todayChecks = getChecksForDate(sections, todayKey);
-  const lowDays = getLowCheckDaysStreak(sections, rules, startDate);
+  const lowDays = getLowCheckDaysStreak(sections, rules, effectiveBaseline);
 
   if (todayChecks >= minChecks + 4) {
     return {
@@ -706,12 +729,127 @@ export function getMaiSenseiStatus(
   };
 }
 
+/**
+ * Centralized AI-context statistics builder.
+ * Enforces TRACKER_BASELINE_DATE ('2026-12-14') and excludes future dates
+ * while keeping pre-baseline historical logs separate and clearly labeled.
+ */
+export function buildAiTrackerContext(state, { todayKey = getTodayKey(), year, monthIndex } = {}) {
+  const sectionsRaw = state?.sections || [];
+  const rules = state?.rules || DEFAULT_RULES;
+  const effectiveStartDate = getEffectiveBaseline(state?.profile?.startDate);
+  const [ty, tm] = todayKey.split('-').map(Number);
+  const targetYear = Number.isInteger(year) ? year : ty;
+  const targetMonth = Number.isInteger(monthIndex) ? monthIndex : tm - 1;
+
+  const mai = getMaiSenseiStatus(sectionsRaw, rules, effectiveStartDate);
+  const rank = getRankInfo(state?.profile?.xp || 0);
+  const monthlyStats = getMonthlyStats(sectionsRaw, targetYear, targetMonth, {
+    baseline: effectiveStartDate,
+    todayKey,
+  });
+  const yearlyStats = getYearlyStats(sectionsRaw, targetYear, {
+    baseline: effectiveStartDate,
+    todayKey,
+  });
+
+  const historicalDatesSet = new Set();
+  const sections = sectionsRaw.map((sec) => ({
+    section: sec.name,
+    platform: sec.platform,
+    profileUrl: sec.profileUrl || null,
+    syncedStats: sec.syncedStats
+      ? {
+          username: sec.syncedStats.username,
+          metrics: sec.syncedStats.metrics,
+          lastSyncedAt: sec.lastSyncedAt,
+        }
+      : null,
+    quests: (sec.items || []).map((it) => {
+      const p = getItemProgress(it);
+      const entries = Object.entries(it.completedDates || {});
+      let totalDaysLogged = 0;
+      let historicalPreBaselineLogs = 0;
+      for (const [dateKey, val] of entries) {
+        const count = Number(val) || 0;
+        if (count <= 0) continue;
+        if (isDateCounted(dateKey, { baseline: effectiveStartDate, todayKey })) {
+          totalDaysLogged += 1;
+        } else if (dateKey < TRACKER_BASELINE_DATE) {
+          historicalDatesSet.add(dateKey);
+          historicalPreBaselineLogs += count;
+        }
+      }
+      const itemMonthly = getMonthlyStats(it, targetYear, targetMonth, {
+        baseline: effectiveStartDate,
+        todayKey,
+      });
+      const itemYearly = getYearlyStats(it, targetYear, {
+        baseline: effectiveStartDate,
+        todayKey,
+      });
+      return {
+        title: it.title,
+        frequency: it.frequency,
+        archived: Boolean(it.archived),
+        progress: `${p.current}/${p.target} ${it.unit || 'tasks'} ${p.periodLabel}`,
+        complete: p.isComplete,
+        totalDaysLogged,
+        monthlyCompletedDays: itemMonthly.completedDays,
+        yearlyCompletedDays: itemYearly.completedDays,
+        ...(historicalPreBaselineLogs > 0 ? { historicalPreBaselineLogs } : {}),
+        notes: it.notes || '',
+        challengeUrl: it.challengeUrl || null,
+        streakDays: calculateStreak(it.completedDates),
+        subItemsDone: (it.subItems || []).filter((s) => s.done).map((s) => s.title),
+        subItemsPending: (it.subItems || []).filter((s) => !s.done).map((s) => s.title),
+      };
+    }),
+  }));
+
+  return {
+    hunterName: state?.profile?.hunterName || 'Hemanth',
+    baselineDate: TRACKER_BASELINE_DATE,
+    effectiveStartDate,
+    rank,
+    rules,
+    todayDate: todayKey,
+    todayMinChecks: getMinChecksForDate(rules, todayKey),
+    todayChecks: mai.todayChecks,
+    checkedTodayTitles: getCheckedQuestTitles(sectionsRaw, todayKey),
+    lowDaysStreak: mai.lowDays,
+    mood: mai.mood,
+    monthlyStats: {
+      year: targetYear,
+      month: targetMonth + 1,
+      startDate: monthlyStats.startDate,
+      endDate: monthlyStats.endDate,
+      totalDays: monthlyStats.totalDays,
+      completedDays: monthlyStats.completedDays,
+      totalLogs: monthlyStats.totalLogs,
+      pct: monthlyStats.pct,
+    },
+    yearlyStats: {
+      year: targetYear,
+      startDate: yearlyStats.startDate,
+      endDate: yearlyStats.endDate,
+      totalDays: yearlyStats.totalDays,
+      completedDays: yearlyStats.completedDays,
+      totalLogs: yearlyStats.totalLogs,
+      pct: yearlyStats.pct,
+    },
+    historicalPreBaselineDays: historicalDatesSet.size,
+    sections,
+  };
+}
+
 export function buildSmartSuggestions(sections = []) {
   const suggestions = [];
   const todayKey = getTodayKey();
 
   for (const sec of sections) {
     for (const item of sec.items || []) {
+      if (item.archived) continue;
       const prog = getItemProgress(item);
       if (item.frequency === 'daily' && !prog.isComplete) {
         suggestions.push({
@@ -810,3 +948,175 @@ export const COLOR_THEMES = {
     text: 'text-fuchsia-300',
   },
 };
+
+/**
+ * Pure state-transition helpers for check-ins and quest archiving.
+ * Computing before/after XP synchronously outside React state updaters
+ * avoids stale closure values and side effects inside updaters.
+ */
+export function applyIncrementItem(prevState, sectionId, itemId, todayKey = getTodayKey()) {
+  const rules = prevState.rules || DEFAULT_RULES;
+  const startDate = getEffectiveBaseline(prevState.profile?.startDate);
+  const beforeTotalXp = recomputeTotalXp(prevState.sections, rules, startDate);
+  let justCompleted = false;
+
+  const nextSections = (prevState.sections || []).map((sec) => {
+    if (sec.id !== sectionId) return sec;
+    return {
+      ...sec,
+      items: (sec.items || []).map((it) => {
+        if (it.id !== itemId) return it;
+        const before = getItemProgress(it).isComplete;
+        const prevCount = it.completedDates?.[todayKey] || 0;
+        const updated = {
+          ...it,
+          completedDates: { ...it.completedDates, [todayKey]: prevCount + 1 },
+        };
+        const after = getItemProgress(updated).isComplete;
+        if (!before && after) justCompleted = true;
+        return updated;
+      }),
+    };
+  });
+
+  const afterChecks = getChecksForDate(nextSections, todayKey);
+  const afterTotalXp = recomputeTotalXp(nextSections, rules, startDate);
+  const xpDelta = afterTotalXp - beforeTotalXp;
+  const minChecks = getMinChecksForDate(rules, todayKey);
+
+  return {
+    nextState: {
+      ...prevState,
+      profile: {
+        ...prevState.profile,
+        xp: afterTotalXp,
+      },
+      sections: nextSections,
+    },
+    xpDelta,
+    afterChecks,
+    justCompleted,
+    minChecks,
+  };
+}
+
+export function applyDecrementItem(prevState, sectionId, itemId, todayKey = getTodayKey()) {
+  const rules = prevState.rules || DEFAULT_RULES;
+  const startDate = getEffectiveBaseline(prevState.profile?.startDate);
+  const beforeTotalXp = recomputeTotalXp(prevState.sections, rules, startDate);
+
+  const nextSections = (prevState.sections || []).map((sec) => {
+    if (sec.id !== sectionId) return sec;
+    return {
+      ...sec,
+      items: (sec.items || []).map((it) => {
+        if (it.id !== itemId) return it;
+        const prevCount = it.completedDates?.[todayKey] || 0;
+        if (prevCount <= 0) return it;
+        return {
+          ...it,
+          completedDates: { ...it.completedDates, [todayKey]: prevCount - 1 },
+        };
+      }),
+    };
+  });
+
+  const afterChecks = getChecksForDate(nextSections, todayKey);
+  const afterTotalXp = recomputeTotalXp(nextSections, rules, startDate);
+  const xpDelta = afterTotalXp - beforeTotalXp;
+  const minChecks = getMinChecksForDate(rules, todayKey);
+
+  return {
+    nextState: {
+      ...prevState,
+      profile: {
+        ...prevState.profile,
+        xp: afterTotalXp,
+      },
+      sections: nextSections,
+    },
+    xpDelta,
+    afterChecks,
+    minChecks,
+  };
+}
+
+export function applyToggleDate(prevState, sectionId, itemId, dateKey, todayKey = getTodayKey()) {
+  const rules = prevState.rules || DEFAULT_RULES;
+  const startDate = getEffectiveBaseline(prevState.profile?.startDate);
+  const beforeTotalXp = recomputeTotalXp(prevState.sections, rules, startDate);
+
+  const nextSections = (prevState.sections || []).map((sec) => {
+    if (sec.id !== sectionId) return sec;
+    return {
+      ...sec,
+      items: (sec.items || []).map((it) => {
+        if (it.id !== itemId) return it;
+        const current = it.completedDates?.[dateKey] || 0;
+        return {
+          ...it,
+          completedDates: {
+            ...it.completedDates,
+            [dateKey]: current > 0 ? 0 : 1,
+          },
+        };
+      }),
+    };
+  });
+
+  const afterChecks = getChecksForDate(nextSections, dateKey);
+  const afterTotalXp = recomputeTotalXp(nextSections, rules, startDate);
+  const xpDelta = afterTotalXp - beforeTotalXp;
+  const minChecks = getMinChecksForDate(rules, todayKey);
+
+  return {
+    nextState: {
+      ...prevState,
+      profile: {
+        ...prevState.profile,
+        xp: afterTotalXp,
+      },
+      sections: nextSections,
+    },
+    xpDelta,
+    afterChecks,
+    minChecks,
+    isToday: dateKey === todayKey,
+  };
+}
+
+export function archiveQuestItem(prevState, sectionId, itemId) {
+  const nextSections = (prevState.sections || []).map((sec) =>
+    sec.id !== sectionId
+      ? sec
+      : {
+          ...sec,
+          items: (sec.items || []).map((it) =>
+            it.id === itemId
+              ? { ...it, archived: true, archivedAt: new Date().toISOString() }
+              : it
+          ),
+        }
+  );
+  return {
+    ...prevState,
+    sections: nextSections,
+  };
+}
+
+export function restoreQuestItem(prevState, sectionId, itemId) {
+  const nextSections = (prevState.sections || []).map((sec) =>
+    sec.id !== sectionId
+      ? sec
+      : {
+          ...sec,
+          items: (sec.items || []).map((it) =>
+            it.id === itemId ? { ...it, archived: false } : it
+          ),
+        }
+  );
+  return {
+    ...prevState,
+    sections: nextSections,
+  };
+}

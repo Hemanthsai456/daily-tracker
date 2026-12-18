@@ -216,8 +216,21 @@ async function requireAuth(req, res, next) {
   next();
 }
 
+function sanitizeTrackerState(db) {
+  if (!db || typeof db !== 'object') return { db, stripped: false };
+  if (db.settings && typeof db.settings === 'object' && ('geminiApiKey' in db.settings || 'githubToken' in db.settings)) {
+    const { geminiApiKey: _omitGemini, githubToken: _omitGithub, ...restSettings } = db.settings;
+    db.settings = restSettings;
+    return { db, stripped: true };
+  }
+  return { db, stripped: false };
+}
+
 function migrateDb(db) {
   let changed = false;
+  if (sanitizeTrackerState(db).stripped) {
+    changed = true;
+  }
   const lc = db.sections?.find((s) => s.id === 'sec-leetcode');
   if (lc && Array.isArray(lc.items)) {
     const nextItems = [];
@@ -833,6 +846,8 @@ app.get('/api/health', async (req, res) => {
           ok: true,
           isServerless: IS_SERVERLESS,
           persistenceMode: lastPersistenceMode === 'unavailable' ? derivedMode : lastPersistenceMode,
+          geminiConfigured: Boolean(getEnvToken('GEMINI_API_KEY')),
+          githubConfigured: Boolean(getEnvToken('GITHUB_TOKEN')),
         });
       }
     } catch {
@@ -946,6 +961,7 @@ app.put('/api/state', requireAuth, async (req, res) => {
     if (!nextState || !Array.isArray(nextState.sections)) {
       return res.status(400).json({ error: 'Invalid state payload' });
     }
+    sanitizeTrackerState(nextState);
     const result = await writeDbWithVersion(nextState, expectedVersion);
     if (result.conflict) {
       return res.status(409).json({
@@ -995,12 +1011,13 @@ app.post('/api/reset', requireAuth, async (req, res) => {
 });
 
 app.post('/api/inspect-profile', requireAuth, async (req, res) => {
-  const { platform, profileUrl } = req.body || {};
+  const { platform, profileUrl, userGithubToken } = req.body || {};
   if (!profileUrl) {
     return res.status(400).json({ error: 'Profile URL is required' });
   }
   try {
-    const stats = await inspectProfile(platform, profileUrl);
+    const githubToken = String(userGithubToken || getEnvToken('GITHUB_TOKEN') || '').trim();
+    const stats = await inspectProfile(platform, profileUrl, { githubToken });
     res.json({ ok: true, stats });
   } catch (err) {
     console.error('[POST /api/inspect-profile]', err.message);

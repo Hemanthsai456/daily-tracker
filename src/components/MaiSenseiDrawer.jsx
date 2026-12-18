@@ -12,15 +12,9 @@ import {
 import { apiUrl } from '../utils/api';
 import {
   DEFAULT_RULES,
-  TRACKER_BASELINE_DATE,
-  calculateStreak,
-  getCheckedQuestTitles,
-  getItemProgress,
+  buildAiTrackerContext,
   getMaiSenseiStatus,
-  getMinChecksForDate,
   getRankInfo,
-  isDateCounted,
-  getTodayKey,
 } from '../utils/trackerHelpers';
 
 export default function MaiSenseiDrawer({
@@ -28,6 +22,7 @@ export default function MaiSenseiDrawer({
   onOpenChange,
   state,
   authToken,
+  ephemeralGeminiKey = '',
   onUpdateMaiChat,
 }) {
   const rules = state.rules || DEFAULT_RULES;
@@ -69,49 +64,7 @@ export default function MaiSenseiDrawer({
   }, [displayMessages.length, open, tab]);
 
   function buildFullContext() {
-    const sections = (state.sections || []).map((sec) => ({
-      section: sec.name,
-      platform: sec.platform,
-      profileUrl: sec.profileUrl || null,
-      syncedStats: sec.syncedStats
-        ? {
-            username: sec.syncedStats.username,
-            metrics: sec.syncedStats.metrics,
-            lastSyncedAt: sec.lastSyncedAt,
-          }
-        : null,
-      quests: (sec.items || []).map((it) => {
-        const p = getItemProgress(it);
-        return {
-          title: it.title,
-          frequency: it.frequency,
-          progress: `${p.current}/${p.target} ${it.unit || 'tasks'} ${p.periodLabel}`,
-          complete: p.isComplete,
-          totalDaysLogged: Object.entries(it.completedDates || {}).filter(
-            ([dateKey, v]) => isDateCounted(dateKey, { baseline: state.profile?.startDate || TRACKER_BASELINE_DATE }) && v > 0
-          ).length,
-          notes: it.notes || '',
-          challengeUrl: it.challengeUrl || null,
-          streakDays: calculateStreak(it.completedDates),
-          subItemsDone: (it.subItems || []).filter((s) => s.done).map((s) => s.title),
-          subItemsPending: (it.subItems || []).filter((s) => !s.done).map((s) => s.title),
-        };
-      }),
-    }));
-
-    const todayKey = getTodayKey();
-    return {
-      hunterName: state.profile?.hunterName || 'Hemanth',
-      rank,
-      rules,
-      todayDate: todayKey,
-      todayMinChecks: getMinChecksForDate(rules, todayKey),
-      todayChecks: mai.todayChecks,
-      checkedTodayTitles: getCheckedQuestTitles(state.sections, todayKey),
-      lowDaysStreak: mai.lowDays,
-      mood: mai.mood,
-      sections,
-    };
+    return buildAiTrackerContext(state);
   }
 
   function createNewThread() {
@@ -209,7 +162,7 @@ export default function MaiSenseiDrawer({
           lowDays: mai.lowDays,
           rankInfo: rank,
           fullContext: buildFullContext(),
-          userApiKey: state.settings?.geminiApiKey || '',
+          userApiKey: ephemeralGeminiKey || '',
         }),
       });
       const data = await res.json();
