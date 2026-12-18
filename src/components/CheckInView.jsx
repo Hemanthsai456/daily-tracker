@@ -7,7 +7,9 @@ import {
 } from 'lucide-react';
 import {
   COLOR_THEMES,
+  TRACKER_BASELINE_DATE,
   getMonthDays,
+  getMonthlyStats,
   getTodayKey,
 } from '../utils/trackerHelpers';
 
@@ -176,10 +178,9 @@ export default function CheckInView({
                 </th>
                 {columns.map(({ section, item }) => {
                   const theme = COLOR_THEMES[section.color] || COLOR_THEMES.sky;
-                  const monthTotal = monthDays.reduce(
-                    (sum, d) => sum + ((item.completedDates?.[d.key] || 0) > 0 ? 1 : 0),
-                    0
-                  );
+                  const monthTotal = getMonthlyStats(item, year, month, {
+                    baseline: state.profile?.startDate || TRACKER_BASELINE_DATE,
+                  }).completedDays;
                   return (
                     <th
                       key={item.id}

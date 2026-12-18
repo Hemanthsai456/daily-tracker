@@ -12,12 +12,14 @@ import {
 import { apiUrl } from '../utils/api';
 import {
   DEFAULT_RULES,
+  TRACKER_BASELINE_DATE,
   calculateStreak,
   getCheckedQuestTitles,
   getItemProgress,
   getMaiSenseiStatus,
   getMinChecksForDate,
   getRankInfo,
+  isDateCounted,
   getTodayKey,
 } from '../utils/trackerHelpers';
 
@@ -85,7 +87,9 @@ export default function MaiSenseiDrawer({
           frequency: it.frequency,
           progress: `${p.current}/${p.target} ${it.unit || 'tasks'} ${p.periodLabel}`,
           complete: p.isComplete,
-          totalDaysLogged: Object.values(it.completedDates || {}).filter((v) => v > 0).length,
+          totalDaysLogged: Object.entries(it.completedDates || {}).filter(
+            ([dateKey, v]) => isDateCounted(dateKey, { baseline: state.profile?.startDate || TRACKER_BASELINE_DATE }) && v > 0
+          ).length,
           notes: it.notes || '',
           challengeUrl: it.challengeUrl || null,
           streakDays: calculateStreak(it.completedDates),

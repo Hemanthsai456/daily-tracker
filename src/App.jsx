@@ -34,6 +34,7 @@ import {
   normalizeState,
   recomputeTotalXp,
 } from './utils/trackerHelpers';
+import { createSaveCoordinator } from './utils/saveCoordinator';
 
 const LOCAL_CACHE_KEY = 'mai_tracker_state_v1';
 const UNSAVED_FLAG_KEY = 'mai_tracker_unsaved_v1';
@@ -58,15 +59,78 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState('');
   const [unsavedConflict, setUnsavedConflict] = useState(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saveRetrying, setSaveRetrying] = useState(false);
 
-  const saveTimerRef = useRef(null);
   const lastNotifiedDateRef = useRef('');
   const dirtyRef = useRef(false);
   const autoSyncedRef = useRef(false);
+  const authTokenRef = useRef(authToken);
+  authTokenRef.current = authToken;
+  const serverVersionRef = useRef(1);
+  const saveCoordinatorRef = useRef(null);
+
+  if (!saveCoordinatorRef.current) {
+    saveCoordinatorRef.current = createSaveCoordinator({
+      saveFn: async (payload) => {
+        const res = await fetch(apiUrl('/api/state'), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authTokenRef.current}`,
+          },
+          body: JSON.stringify({
+            state: payload,
+            expectedVersion: serverVersionRef.current,
+          }),
+          keepalive: true,
+        });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+      },
+      onSuccess: ({ allSaved, result }) => {
+        if (typeof result?.data?.version === 'number') {
+          serverVersionRef.current = result.data.version;
+        }
+        setSaveError('');
+        setSaveRetrying(false);
+        if (allSaved) {
+          dirtyRef.current = false;
+          localStorage.removeItem(UNSAVED_FLAG_KEY);
+        }
+      },
+      onUnauthorized: () => {
+        setSaveError('');
+        setSaveRetrying(false);
+        handleSessionExpired(
+          'Session expired while saving. Sign in again — your unsaved changes are preserved locally.'
+        );
+      },
+      onConflict: () => {
+        dirtyRef.current = true;
+        localStorage.setItem(UNSAVED_FLAG_KEY, '1');
+        setSaveRetrying(false);
+        setSaveError(
+          'Version conflict: newer data exists on the server. Your local changes are preserved.'
+        );
+      },
+      onError: ({ willRetry }) => {
+        dirtyRef.current = true;
+        localStorage.setItem(UNSAVED_FLAG_KEY, '1');
+        setSaveRetrying(willRetry);
+        setSaveError(
+          willRetry
+            ? 'Cloud save failed — retrying automatically (your changes are preserved locally).'
+            : 'Cloud save failed — your changes are preserved locally. Click Retry Save to sync.'
+        );
+      },
+    });
+  }
 
   function updateTrackerState(updater) {
     dirtyRef.current = true;
     localStorage.setItem(UNSAVED_FLAG_KEY, '1');
+    saveCoordinatorRef.current.markDirty();
     setUnsavedConflict(null);
     setState(updater);
   }
@@ -83,6 +147,7 @@ export default function App() {
   }
 
   function handleSessionExpired(message) {
+    saveCoordinatorRef.current?.clearTimers();
     clearStoredToken();
     setSessionNotice(
       message || 'Session expired. Sign in again — your local changes are preserved.'
@@ -154,14 +219,20 @@ export default function App() {
           return;
         }
         if (!res.ok) throw new Error('API unavailable');
-        const raw = await res.json();
+        const envelope = await res.json();
+        const raw = envelope && envelope.state && typeof envelope.version === 'number' ? envelope.state : envelope;
+        if (typeof envelope?.version === 'number') {
+          serverVersionRef.current = envelope.version;
+        }
         const normalized = normalizeState(raw);
 
         if (healthRes && healthRes.ok) {
           const h = await healthRes.json();
           setPersistenceMode(h.persistenceMode || '');
-          if (h.isServerless && h.persistenceMode === 'ephemeral-tmp' && h.persistenceError && !h.persistenceError.includes('GITHUB_TOKEN')) {
-            setPersistenceWarning(h.persistenceError);
+          if (h.isServerless && (h.persistenceMode === 'ephemeral-tmp' || h.persistenceMode === 'unavailable')) {
+            setPersistenceWarning(
+              h.persistenceError || 'Durable cloud storage is currently unavailable.'
+            );
           } else {
             setPersistenceWarning('');
           }
@@ -175,24 +246,29 @@ export default function App() {
           if (hasUnsavedLocal && cached && Array.isArray(cached.sections)) {
             if (JSON.stringify(cached) === JSON.stringify(normalized)) {
               dirtyRef.current = false;
+              saveCoordinatorRef.current.markClean(normalized);
               localStorage.removeItem(UNSAVED_FLAG_KEY);
               setUnsavedConflict(null);
               setState(normalized);
             } else if (!hasUserData(normalized)) {
               dirtyRef.current = true;
+              saveCoordinatorRef.current.markDirty(cached);
               setUnsavedConflict(null);
               setState(cached);
             } else {
               // Preserve unsaved local changes without silently overwriting either side
               dirtyRef.current = false;
+              saveCoordinatorRef.current.markClean(cached);
               setUnsavedConflict({ serverState: normalized });
               setState(cached);
             }
           } else if (!hasUserData(normalized) && cached && hasUserData(cached)) {
             dirtyRef.current = true;
+            saveCoordinatorRef.current.markDirty(cached);
             setState(cached);
           } else {
             dirtyRef.current = false;
+            saveCoordinatorRef.current.markClean(normalized);
             localStorage.removeItem(UNSAVED_FLAG_KEY);
             setUnsavedConflict(null);
             setState(normalized);
@@ -223,38 +299,16 @@ export default function App() {
     if (!state || !authToken || !dirtyRef.current) return;
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(state));
 
-    const flushSave = () => {
-      if (!dirtyRef.current) return;
-      fetch(apiUrl('/api/state'), {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify(state),
-        keepalive: true,
-      })
-        .then((r) => {
-          if (r.status === 401) {
-            handleSessionExpired(
-              'Session expired while saving. Sign in again — your unsaved changes are preserved locally.'
-            );
-            return;
-          }
-          if (r.ok) {
-            dirtyRef.current = false;
-            localStorage.removeItem(UNSAVED_FLAG_KEY);
-          }
-        })
-        .catch(() => {});
-    };
+    const coordinator = saveCoordinatorRef.current;
+    coordinator.setPayload(state);
+    coordinator.scheduleDebouncedSave(100);
 
-    clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(flushSave, 100);
-    window.addEventListener('pagehide', flushSave);
+    const onPageHide = () => {
+      coordinator.flush();
+    };
+    window.addEventListener('pagehide', onPageHide);
     return () => {
-      clearTimeout(saveTimerRef.current);
-      window.removeEventListener('pagehide', flushSave);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [state, authToken]);
 
@@ -734,15 +788,43 @@ export default function App() {
 
   async function handleResetDefaults() {
     if (!window.confirm('Reset all sections and quests to default template?')) return;
-    const res = await fetch(apiUrl('/api/reset'), {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${authToken}` },
-    });
-    const fresh = await res.json();
-    setState(fresh);
-    setActiveView('dashboard');
-    setSettingsOpen(false);
-    showToast('Reset to defaults');
+    try {
+      const res = await fetch(apiUrl('/api/reset'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ expectedVersion: serverVersionRef.current }),
+      });
+      if (res.status === 401) {
+        handleSessionExpired('Session expired. Please sign in again.');
+        return;
+      }
+      if (res.status === 409) {
+        showToast('Reset blocked: server data changed on another device.');
+        return;
+      }
+      if (!res.ok) {
+        showToast('Reset failed — storage temporarily unavailable.');
+        return;
+      }
+      const data = await res.json();
+      if (typeof data?.version === 'number') {
+        serverVersionRef.current = data.version;
+      }
+      const fresh = data?.state || data;
+      dirtyRef.current = false;
+      saveCoordinatorRef.current.markClean(fresh);
+      localStorage.removeItem(UNSAVED_FLAG_KEY);
+      localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(fresh));
+      setState(fresh);
+      setActiveView('dashboard');
+      setSettingsOpen(false);
+      showToast('Reset to defaults');
+    } catch {
+      showToast('Reset failed — network error.');
+    }
   }
 
   const filteredItems = activeSection
@@ -818,6 +900,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     dirtyRef.current = true;
+                    saveCoordinatorRef.current.markDirty(state);
                     setUnsavedConflict(null);
                     setState((prev) => ({ ...prev }));
                   }}
@@ -830,6 +913,9 @@ export default function App() {
                   onClick={() => {
                     const srvState = unsavedConflict.serverState;
                     dirtyRef.current = false;
+                    saveCoordinatorRef.current.markClean(srvState);
+                    setSaveError('');
+                    setSaveRetrying(false);
                     localStorage.removeItem(UNSAVED_FLAG_KEY);
                     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(srvState));
                     setUnsavedConflict(null);
@@ -840,6 +926,21 @@ export default function App() {
                   Load Cloud Version
                 </button>
               </div>
+            </div>
+          )}
+          {saveError && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-100">
+              <span>
+                <strong>Sync Status:</strong> {saveError}
+              </span>
+              <button
+                type="button"
+                disabled={saveRetrying}
+                onClick={() => saveCoordinatorRef.current?.flush({ manual: true })}
+                className="rounded-lg border border-rose-400/50 bg-[#0d1117] px-3 py-1 text-xs font-semibold text-rose-100 hover:bg-rose-500/20 disabled:opacity-50"
+              >
+                {saveRetrying ? 'Retrying...' : 'Retry Save'}
+              </button>
             </div>
           )}
           {persistenceWarning && (

@@ -266,12 +266,12 @@ function migrateDb(db) {
   }
   const gfg = db.sections?.find((s) => s.id === 'sec-gfg');
   if (gfg) {
-    if (gfg.description?.includes('60 Days')) {
+    if (gfg.description?.includes('160 Days') && !gfg.description.includes('160')) {
       gfg.description = '160 Days DSA Challenge & POTD';
       changed = true;
     }
     const gfgItem = gfg.items?.find((it) => it.id === 'item-gfg-60');
-    if (gfgItem && gfgItem.title.includes('60 Days') && !gfgItem.title.includes('160')) {
+    if (gfgItem && gfgItem.title.includes('160 Days') && !gfgItem.title.includes('160')) {
       gfgItem.title = '160 Days DSA Challenge';
       gfgItem.notes = 'Stay locked in for 160 days';
       if (gfgItem.subItems?.[0]?.title?.includes('60-day')) {
@@ -364,8 +364,28 @@ function migrateDb(db) {
 }
 
 const REDIS_KEY = 'mai-tracker:db';
-let lastPersistenceMode = IS_SERVERLESS ? 'ephemeral-tmp' : 'local-file';
+let lastPersistenceMode = IS_SERVERLESS ? 'unavailable' : 'local-file';
 let lastPersistenceError = '';
+
+class PersistenceUnavailableError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'PersistenceUnavailableError';
+    this.statusCode = 503;
+  }
+}
+
+async function writeLocalDbAtomic(filePath, data) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+  try {
+    await fs.writeFile(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+    await fs.rename(tmpFile, filePath);
+  } catch (err) {
+    await fs.unlink(tmpFile).catch(() => { });
+    throw err;
+  }
+}
 
 function getEnvToken(name) {
   return (process.env[name] || '').trim().replace(/^['"]|['"]$/g, '');
@@ -385,7 +405,10 @@ async function redisGetJson(cfg, key) {
   if (!res.ok) throw new Error(`Redis read failed (${res.status})`);
   const data = await res.json();
   if (!data.result) return null;
-  return typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+  let parsed = data.result;
+  if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+  if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+  return parsed;
 }
 
 async function redisSetJson(cfg, key, value) {
@@ -395,94 +418,278 @@ async function redisSetJson(cfg, key, value) {
       Authorization: `Bearer ${cfg.token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(JSON.stringify(value)),
+    body: JSON.stringify(value),
   });
   if (!res.ok) throw new Error(`Redis write failed (${res.status})`);
 }
 
-async function readDb() {
+function isVersionedEnvelope(raw) {
+  return Boolean(
+    raw &&
+    typeof raw === 'object' &&
+    typeof raw.version === 'number' &&
+    Number.isInteger(raw.version) &&
+    raw.state &&
+    typeof raw.state === 'object' &&
+    Array.isArray(raw.state.sections)
+  );
+}
+
+function normalizeToEnvelope(raw) {
+  if (isVersionedEnvelope(raw)) {
+    const { db, changed } = migrateDb(raw.state);
+    return {
+      envelope: {
+        version: raw.version,
+        updatedAt: raw.updatedAt || new Date().toISOString(),
+        state: db,
+      },
+      changed,
+    };
+  }
+  if (raw && typeof raw === 'object' && Array.isArray(raw.sections)) {
+    const { db } = migrateDb(raw);
+    return {
+      envelope: {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        state: db,
+      },
+      changed: true,
+    };
+  }
+  throw new Error('Invalid stored tracker state');
+}
+
+const MIGRATE_ENVELOPE_LUA = `
+local raw = redis.call('GET', KEYS[1])
+if raw then
+  local ok, cur = pcall(cjson.decode, raw)
+  if ok and type(cur) == 'table' and cur.version ~= nil and cur.state ~= nil then
+    return raw
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return ARGV[1]
+`;
+
+const CAS_WRITE_LUA = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return '__NOT_FOUND__'
+end
+local ok, cur = pcall(cjson.decode, raw)
+if not ok then
+  return '__CORRUPT__'
+end
+if type(cur) == 'string' then
+  local ok2, inner = pcall(cjson.decode, cur)
+  if ok2 and type(inner) == 'table' then
+    cur = inner
+  else
+    return '__CORRUPT__'
+  end
+end
+if type(cur) ~= 'table' then
+  return '__CORRUPT__'
+end
+local curVer = tonumber(cur.version)
+if not curVer then
+  curVer = 0
+end
+local expVer = tonumber(ARGV[1])
+if curVer ~= expVer then
+  return '__CONFLICT__:' .. raw
+end
+local nextVer = curVer + 1
+local nextJson = '{"version":' .. tostring(nextVer) .. ',"updatedAt":' .. ARGV[3] .. ',"state":' .. ARGV[2] .. '}'
+redis.call('SET', KEYS[1], nextJson)
+return '{"ok":true,"version":' .. tostring(nextVer) .. ',"updatedAt":' .. ARGV[3] .. '}'
+`;
+
+async function redisEval(cfg, script, keys, args) {
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(['EVAL', script, String(keys.length), ...keys, ...args]),
+  });
+  if (!res.ok) throw new Error(`Redis EVAL failed (${res.status})`);
+  const data = await res.json();
+  if (data.error) throw new Error(`Redis EVAL error: ${data.error}`);
+  return data.result;
+}
+
+let localDbMutex = Promise.resolve();
+function withLocalDbLock(fn) {
+  const next = localDbMutex.then(fn, fn);
+  localDbMutex = next.catch(() => { });
+  return next;
+}
+
+async function readDbEnvelope() {
   if (IS_SERVERLESS) {
     const redis = getRedisConfig();
-    if (redis) {
-      try {
-        const raw = await redisGetJson(redis, REDIS_KEY);
-        if (raw) {
+    if (!redis) {
+      lastPersistenceMode = 'unavailable';
+      lastPersistenceError = 'Upstash Redis env vars not configured';
+      throw new PersistenceUnavailableError('Persistent storage is not configured.');
+    }
+    try {
+      const raw = await redisGetJson(redis, REDIS_KEY);
+      if (raw) {
+        const wasVersioned = isVersionedEnvelope(raw);
+        const { envelope, changed } = normalizeToEnvelope(raw);
+        if (!wasVersioned) {
+          const migratedRaw = await redisEval(redis, MIGRATE_ENVELOPE_LUA, [REDIS_KEY], [JSON.stringify(envelope)]);
+          const parsedMigrated = typeof migratedRaw === 'string' ? JSON.parse(migratedRaw) : migratedRaw;
           lastPersistenceMode = 'redis';
           lastPersistenceError = '';
-          const { db, changed } = migrateDb(raw);
-          if (changed) await redisSetJson(redis, REDIS_KEY, db);
-          return db;
+          return normalizeToEnvelope(parsedMigrated).envelope;
         }
-        const initial = createDefaultState();
-        initial.profile.hunterName = ADMIN_USERNAME;
-        await redisSetJson(redis, REDIS_KEY, initial);
+        if (changed) {
+          // Persist migrated fields via CAS so we don't clobber concurrent writes
+          const casRes = await redisEval(
+            redis,
+            CAS_WRITE_LUA,
+            [REDIS_KEY],
+            [String(envelope.version), JSON.stringify(envelope.state), JSON.stringify(new Date().toISOString())]
+          );
+          if (typeof casRes === 'string' && casRes.startsWith('__CONFLICT__:')) {
+            let rawConflict = JSON.parse(casRes.slice('__CONFLICT__:'.length));
+            if (typeof rawConflict === 'string') rawConflict = JSON.parse(rawConflict);
+            lastPersistenceMode = 'redis';
+            lastPersistenceError = '';
+            return normalizeToEnvelope(rawConflict).envelope;
+          }
+          const parsedCas = typeof casRes === 'string' ? JSON.parse(casRes) : casRes;
+          if (parsedCas && typeof parsedCas.version === 'number') {
+            envelope.version = parsedCas.version;
+            envelope.updatedAt = parsedCas.updatedAt || envelope.updatedAt;
+          }
+        }
         lastPersistenceMode = 'redis';
         lastPersistenceError = '';
-        return initial;
-      } catch (err) {
-        lastPersistenceError = err.message;
+        return envelope;
       }
-    } else {
-      lastPersistenceError = 'Upstash Redis env vars not configured';
+      const initial = createDefaultState();
+      initial.profile.hunterName = ADMIN_USERNAME;
+      const initialEnv = { version: 1, updatedAt: new Date().toISOString(), state: initial };
+      const storedRaw = await redisEval(redis, MIGRATE_ENVELOPE_LUA, [REDIS_KEY], [JSON.stringify(initialEnv)]);
+      const parsedStored = typeof storedRaw === 'string' ? JSON.parse(storedRaw) : storedRaw;
+      lastPersistenceMode = 'redis';
+      lastPersistenceError = '';
+      return normalizeToEnvelope(parsedStored).envelope;
+    } catch (err) {
+      lastPersistenceMode = 'unavailable';
+      lastPersistenceError = err.message;
+      console.error('[readDb] Redis persistence error:', err.message);
+      throw new PersistenceUnavailableError('Persistent storage is temporarily unavailable.');
     }
-    lastPersistenceMode = 'ephemeral-tmp';
-    const tmpFile = '/tmp/tracker-db.json';
+  }
+
+  return withLocalDbLock(async () => {
+    lastPersistenceMode = 'local-file';
+    lastPersistenceError = '';
+    await fs.mkdir(DATA_DIR, { recursive: true });
     try {
-      const raw = await fs.readFile(tmpFile, 'utf-8');
-      const { db, changed } = migrateDb(JSON.parse(raw));
-      if (changed) await fs.writeFile(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
-      return db;
+      const raw = JSON.parse(await fs.readFile(DB_FILE, 'utf-8'));
+      const { envelope, changed } = normalizeToEnvelope(raw);
+      if (changed) {
+        await writeLocalDbAtomic(DB_FILE, envelope);
+      }
+      return envelope;
     } catch {
       const initial = createDefaultState();
       initial.profile.hunterName = ADMIN_USERNAME;
-      await fs.writeFile(tmpFile, JSON.stringify(initial, null, 2), 'utf-8').catch(() => {});
-      return initial;
+      const initialEnv = { version: 1, updatedAt: new Date().toISOString(), state: initial };
+      await writeLocalDbAtomic(DB_FILE, initialEnv);
+      return initialEnv;
     }
-  }
-
-  lastPersistenceMode = 'local-file';
-  lastPersistenceError = '';
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  try {
-    const raw = await fs.readFile(DB_FILE, 'utf-8');
-    const { db, changed } = migrateDb(JSON.parse(raw));
-    if (changed) {
-      await fs.writeFile(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
-    }
-    return db;
-  } catch {
-    const initial = createDefaultState();
-    initial.profile.hunterName = ADMIN_USERNAME;
-    await fs.writeFile(DB_FILE, JSON.stringify(initial, null, 2), 'utf-8');
-    return initial;
-  }
+  });
 }
 
-async function writeDb(state) {
+async function readDb() {
+  const env = await readDbEnvelope();
+  return env.state;
+}
+
+async function writeDbWithVersion(state, expectedVersion) {
+  const updatedAt = new Date().toISOString();
   if (IS_SERVERLESS) {
     const redis = getRedisConfig();
-    if (redis) {
-      try {
-        await redisSetJson(redis, REDIS_KEY, state);
+    if (!redis) {
+      lastPersistenceMode = 'unavailable';
+      lastPersistenceError = 'Upstash Redis env vars not configured';
+      throw new PersistenceUnavailableError('Persistent storage is not configured.');
+    }
+    try {
+      const resStr = await redisEval(
+        redis,
+        CAS_WRITE_LUA,
+        [REDIS_KEY],
+        [String(expectedVersion), JSON.stringify(state), JSON.stringify(updatedAt)]
+      );
+      if (resStr === '__NOT_FOUND__') {
+        return { conflict: true, currentVersion: 0, updatedAt: null, serverState: null };
+      }
+      if (resStr === '__CORRUPT__') {
+        throw new Error('Stored record is corrupt');
+      }
+      if (typeof resStr === 'string' && resStr.startsWith('__CONFLICT__:')) {
+        let rawConflict = JSON.parse(resStr.slice('__CONFLICT__:'.length));
+        if (typeof rawConflict === 'string') rawConflict = JSON.parse(rawConflict);
+        const { envelope } = normalizeToEnvelope(rawConflict);
         lastPersistenceMode = 'redis';
         lastPersistenceError = '';
-        await fs.writeFile('/tmp/tracker-db.json', JSON.stringify(state, null, 2), 'utf-8').catch(() => {});
-        return;
-      } catch (err) {
-        lastPersistenceMode = 'ephemeral-tmp';
-        lastPersistenceError = err.message;
+        return {
+          conflict: true,
+          currentVersion: envelope.version,
+          updatedAt: envelope.updatedAt,
+          serverState: envelope.state,
+        };
       }
-    } else {
-      lastPersistenceError = 'Upstash Redis env vars not configured';
+      const parsed = typeof resStr === 'string' ? JSON.parse(resStr) : resStr;
+      lastPersistenceMode = 'redis';
+      lastPersistenceError = '';
+      return { ok: true, version: parsed.version, updatedAt: parsed.updatedAt };
+    } catch (err) {
+      lastPersistenceMode = 'unavailable';
+      lastPersistenceError = err.message;
+      console.error('[writeDb] Redis persistence error:', err.message);
+      throw new PersistenceUnavailableError('Persistent storage is temporarily unavailable.');
     }
-    lastPersistenceMode = 'ephemeral-tmp';
-    await fs.writeFile('/tmp/tracker-db.json', JSON.stringify(state, null, 2), 'utf-8').catch(() => {});
-    return;
   }
-  lastPersistenceMode = 'local-file';
-  lastPersistenceError = '';
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(DB_FILE, JSON.stringify(state, null, 2), 'utf-8');
+
+  return withLocalDbLock(async () => {
+    lastPersistenceMode = 'local-file';
+    lastPersistenceError = '';
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    let currentEnv;
+    try {
+      const raw = JSON.parse(await fs.readFile(DB_FILE, 'utf-8'));
+      currentEnv = normalizeToEnvelope(raw).envelope;
+    } catch {
+      const initial = createDefaultState();
+      initial.profile.hunterName = ADMIN_USERNAME;
+      currentEnv = { version: 1, updatedAt: new Date().toISOString(), state: initial };
+      await writeLocalDbAtomic(DB_FILE, currentEnv);
+    }
+    if (currentEnv.version !== expectedVersion) {
+      return {
+        conflict: true,
+        currentVersion: currentEnv.version,
+        updatedAt: currentEnv.updatedAt,
+        serverState: currentEnv.state,
+      };
+    }
+    const nextVersion = currentEnv.version + 1;
+    const nextEnv = { version: nextVersion, updatedAt, state };
+    await writeLocalDbAtomic(DB_FILE, nextEnv);
+    return { ok: true, version: nextVersion, updatedAt };
+  });
 }
 
 const LOGIN_RATE_LIMIT_MAX = 5;
@@ -620,12 +827,12 @@ app.get('/api/health', async (req, res) => {
         const derivedMode = IS_SERVERLESS
           ? getRedisConfig()
             ? 'redis'
-            : 'ephemeral-tmp'
+            : 'unavailable'
           : 'local-file';
         return res.json({
           ok: true,
           isServerless: IS_SERVERLESS,
-          persistenceMode: lastPersistenceMode === 'ephemeral-tmp' ? derivedMode : lastPersistenceMode,
+          persistenceMode: lastPersistenceMode === 'unavailable' ? derivedMode : lastPersistenceMode,
         });
       }
     } catch {
@@ -717,36 +924,72 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 app.get('/api/state', requireAuth, async (_req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const data = await readDb();
-    res.json(data);
+    const envelope = await readDbEnvelope();
+    res.json(envelope);
   } catch (err) {
     console.error('[GET /api/state]', err.message);
+    if (err instanceof PersistenceUnavailableError || err?.statusCode === 503) {
+      return res.status(503).json({ error: 'Persistent storage is temporarily unavailable.' });
+    }
     res.status(500).json({ error: 'Failed to load tracker data.' });
   }
 });
 
 app.put('/api/state', requireAuth, async (req, res) => {
   try {
-    const nextState = req.body;
+    const body = req.body || {};
+    const nextState = body.state;
+    const expectedVersion = body.expectedVersion;
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      return res.status(400).json({ error: 'expectedVersion is required and must be a non-negative integer.' });
+    }
     if (!nextState || !Array.isArray(nextState.sections)) {
       return res.status(400).json({ error: 'Invalid state payload' });
     }
-    await writeDb(nextState);
-    res.json({ ok: true });
+    const result = await writeDbWithVersion(nextState, expectedVersion);
+    if (result.conflict) {
+      return res.status(409).json({
+        error: 'Version conflict: tracker data was modified elsewhere.',
+        code: 'VERSION_CONFLICT',
+        currentVersion: result.currentVersion,
+        updatedAt: result.updatedAt,
+        serverState: result.serverState,
+      });
+    }
+    res.json({ ok: true, version: result.version, updatedAt: result.updatedAt });
   } catch (err) {
     console.error('[PUT /api/state]', err.message);
+    if (err instanceof PersistenceUnavailableError || err?.statusCode === 503) {
+      return res.status(503).json({ error: 'Persistent storage is temporarily unavailable.' });
+    }
     res.status(500).json({ error: 'Failed to save tracker data.' });
   }
 });
 
-app.post('/api/reset', requireAuth, async (_req, res) => {
+app.post('/api/reset', requireAuth, async (req, res) => {
   try {
+    const expectedVersion = req.body?.expectedVersion;
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      return res.status(400).json({ error: 'expectedVersion is required and must be a non-negative integer.' });
+    }
     const fresh = createDefaultState();
     fresh.profile.hunterName = ADMIN_USERNAME;
-    await writeDb(fresh);
-    res.json(fresh);
+    const result = await writeDbWithVersion(fresh, expectedVersion);
+    if (result.conflict) {
+      return res.status(409).json({
+        error: 'Version conflict: tracker data was modified elsewhere.',
+        code: 'VERSION_CONFLICT',
+        currentVersion: result.currentVersion,
+        updatedAt: result.updatedAt,
+        serverState: result.serverState,
+      });
+    }
+    res.json({ version: result.version, updatedAt: result.updatedAt, state: fresh });
   } catch (err) {
     console.error('[POST /api/reset]', err.message);
+    if (err instanceof PersistenceUnavailableError || err?.statusCode === 503) {
+      return res.status(503).json({ error: 'Persistent storage is temporarily unavailable.' });
+    }
     res.status(500).json({ error: 'Failed to reset tracker data.' });
   }
 });
@@ -823,10 +1066,10 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
     todayChecks >= minChecks + 2
       ? 'very appreciative, warm, and energized (he is on track to rank up this month!)'
       : todayChecks >= minChecks + 1
-      ? 'warm and encouraging (he cleared the safe daily check mark today)'
-      : lowDays >= strictDays
-      ? `STRICT, BLUNT, AND RUDE — he has had <= ${minChecks} checks for ${lowDays} days in a row. Call out his slacking directly, accept no weak excuses, and demand action.`
-      : `firm and inquisitive — he has <= ${minChecks} checks today, ask him what happened and push him to hit ${minChecks + 1}+ checks.`;
+        ? 'warm and encouraging (he cleared the safe daily check mark today)'
+        : lowDays >= strictDays
+          ? `STRICT, BLUNT, AND RUDE — he has had <= ${minChecks} checks for ${lowDays} days in a row. Call out his slacking directly, accept no weak excuses, and demand action.`
+          : `firm and inquisitive — he has <= ${minChecks} checks today, ask him what happened and push him to hit ${minChecks + 1}+ checks.`;
 
   if (!apiKey) {
     return res.json({

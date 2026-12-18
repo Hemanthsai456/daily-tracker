@@ -18,6 +18,7 @@ import {
   calculateStreak,
   getFrequencyMeta,
   getItemProgress,
+  isDateCounted,
   getLast7Days,
 } from '../utils/trackerHelpers';
 
@@ -268,8 +269,8 @@ export default function QuestCard({
                 {item.totalGoal ? (
                   <span className="ml-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                     Total:{' '}
-                    {Object.values(item.completedDates || {}).reduce(
-                      (sum, v) => sum + (Number(v) || 0),
+                    {Object.entries(item.completedDates || {}).reduce(
+                      (sum, [dateKey, v]) => sum + (isDateCounted(dateKey) ? Number(v) || 0 : 0),
                       0
                     )}{' '}
                     / {item.totalGoal}

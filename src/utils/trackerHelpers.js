@@ -1,3 +1,5 @@
+export const TRACKER_BASELINE_DATE = '2026-12-14';
+
 export function formatDateKey(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -7,6 +9,118 @@ export function formatDateKey(date = new Date()) {
 
 export function getTodayKey() {
   return formatDateKey(new Date());
+}
+
+export function isDateCounted(dateKey, { baseline = TRACKER_BASELINE_DATE, todayKey = getTodayKey() } = {}) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
+  if (baseline && dateKey < baseline) return false;
+  if (todayKey && dateKey > todayKey) return false;
+  return true;
+}
+
+function diffDaysInclusive(startKey, endKey) {
+  if (!startKey || !endKey || startKey > endKey) return 0;
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
+  const utcStart = Date.UTC(sy, sm - 1, sd);
+  const utcEnd = Date.UTC(ey, em - 1, ed);
+  return Math.round((utcEnd - utcStart) / 86400000) + 1;
+}
+
+export function getMonthlyDateRange(
+  year,
+  monthIndex,
+  { baseline = TRACKER_BASELINE_DATE, todayKey = getTodayKey() } = {}
+) {
+  const monthStart = formatDateKey(new Date(year, monthIndex, 1));
+  const monthEnd = formatDateKey(new Date(year, monthIndex + 1, 0));
+  const startDate = baseline && monthStart < baseline ? baseline : monthStart;
+  const endDate = todayKey && monthEnd > todayKey ? todayKey : monthEnd;
+  if (startDate > monthEnd || startDate > endDate) {
+    return { startDate: null, endDate: null, totalDays: 0, monthStart, monthEnd };
+  }
+  return {
+    startDate,
+    endDate,
+    totalDays: diffDaysInclusive(startDate, endDate),
+    monthStart,
+    monthEnd,
+  };
+}
+
+export function getYearlyDateRange(
+  year,
+  { baseline = TRACKER_BASELINE_DATE, todayKey = getTodayKey() } = {}
+) {
+  const yearStart = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
+  const startDate = baseline && yearStart < baseline ? baseline : yearStart;
+  const endDate = todayKey && yearEnd > todayKey ? todayKey : yearEnd;
+  if (startDate > yearEnd || startDate > endDate) {
+    return { startDate: null, endDate: null, totalDays: 0, yearStart, yearEnd };
+  }
+  return {
+    startDate,
+    endDate,
+    totalDays: diffDaysInclusive(startDate, endDate),
+    yearStart,
+    yearEnd,
+  };
+}
+
+function collectCompletedDateEntries(source) {
+  if (!source) return [];
+  if (Array.isArray(source)) {
+    const entries = [];
+    for (const sec of source) {
+      for (const it of sec?.items || []) {
+        entries.push(...Object.entries(it?.completedDates || {}));
+      }
+    }
+    return entries;
+  }
+  if (source.completedDates && typeof source.completedDates === 'object') {
+    return Object.entries(source.completedDates);
+  }
+  return Object.entries(source);
+}
+
+export function getMonthlyStats(source, year, monthIndex, options = {}) {
+  const range = getMonthlyDateRange(year, monthIndex, options);
+  if (!range.startDate || !range.endDate) {
+    return { ...range, completedDays: 0, totalLogs: 0, pct: 0 };
+  }
+  const activeDates = new Set();
+  let totalLogs = 0;
+  for (const [dateKey, val] of collectCompletedDateEntries(source)) {
+    const count = Number(val) || 0;
+    if (count > 0 && dateKey >= range.startDate && dateKey <= range.endDate) {
+      activeDates.add(dateKey);
+      totalLogs += count;
+    }
+  }
+  const completedDays = activeDates.size;
+  const pct = range.totalDays > 0 ? Math.min(100, Math.round((completedDays / range.totalDays) * 100)) : 0;
+  return { ...range, completedDays, totalLogs, pct };
+}
+
+export function getYearlyStats(source, year, options = {}) {
+  const range = getYearlyDateRange(year, options);
+  if (!range.startDate || !range.endDate) {
+    return { ...range, completedDays: 0, totalLogs: 0, pct: 0 };
+  }
+  const activeDates = new Set();
+  let totalLogs = 0;
+  for (const [dateKey, val] of collectCompletedDateEntries(source)) {
+    const count = Number(val) || 0;
+    if (count > 0 && dateKey >= range.startDate && dateKey <= range.endDate) {
+      activeDates.add(dateKey);
+      totalLogs += count;
+    }
+  }
+  const completedDays = activeDates.size;
+  const pct = range.totalDays > 0 ? Math.min(100, Math.round((completedDays / range.totalDays) * 100)) : 0;
+  return { ...range, completedDays, totalLogs, pct };
 }
 
 export function getCurrentWeekKeys() {
@@ -272,7 +386,7 @@ export function normalizeState(data) {
   }
 
   const rules = data.rules || DEFAULT_RULES;
-  const startDate = data.profile?.startDate || '2026-12-14';
+  const startDate = data.profile?.startDate || TRACKER_BASELINE_DATE;
   return {
     ...data,
     profile: {
@@ -355,7 +469,7 @@ export const RANK_TIERS = [
 export function getXpBreakdown(
   sections = [],
   rules = DEFAULT_RULES,
-  startDate = '2026-12-14'
+  startDate = TRACKER_BASELINE_DATE
 ) {
   const r = rules || DEFAULT_RULES;
   const xpNormal = Number(r.xpPerCheck) || DEFAULT_RULES.xpPerCheck;
@@ -417,7 +531,7 @@ export function getXpBreakdown(
 export function recomputeTotalXp(
   sections = [],
   rules = DEFAULT_RULES,
-  startDate = '2026-12-14'
+  startDate = TRACKER_BASELINE_DATE
 ) {
   return getXpBreakdown(sections, rules, startDate).totalXp;
 }
@@ -512,7 +626,7 @@ export function getCheckedQuestTitles(sections = [], dateKey) {
 export function getLowCheckDaysStreak(
   sections = [],
   rules = DEFAULT_RULES,
-  startDate = '2026-12-14'
+  startDate = TRACKER_BASELINE_DATE
 ) {
   let lowDays = 0;
   const cursor = new Date();
@@ -536,7 +650,7 @@ export function getLowCheckDaysStreak(
 export function getMaiSenseiStatus(
   sections = [],
   rules = DEFAULT_RULES,
-  startDate = '2026-12-14'
+  startDate = TRACKER_BASELINE_DATE
 ) {
   const todayKey = getTodayKey();
   const minChecks = getMinChecksForDate(rules, todayKey);
