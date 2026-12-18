@@ -1058,15 +1058,15 @@ function getLocalMaiReply({
   if (todayChecks >= minChecks + 2) {
     return `Solid ${todayChecks} checks today! At ${minChecks + 2}+ checks a day, you're right on pace to climb a rank this month. What's next?`;
   }
-  if (todayChecks >= minChecks + 1) {
-    return `Nice job clearing ${todayChecks} checks today (target ${minChecks}). You're in the safe zone — push for ${minChecks + 2}+ if you have energy left.`;
+  if (todayChecks >= minChecks) {
+    return `Nice job clearing ${todayChecks}/${minChecks} checks today! You're in the safe zone — push for ${minChecks + 2}+ if you have energy left.`;
   }
   if (lowDays >= strictDays) {
-    return `${lowDays} straight completed days at ≤ ${minChecks} checks (${todayChecks} today). Stop stalling, Hemanth — knock out a couple of quick checks right now.`;
+    return `${lowDays} straight completed days below ${minChecks} checks (${todayChecks}/${minChecks} today). Stop stalling, Hemanth — knock out a couple of quick checks right now.`;
   }
   return message
-    ? `You're currently at ${todayChecks}/${minChecks} checks today. Hit ${minChecks + 1}+ to stay ahead — pick one quick quest like Exercise, DSA Vault, or Core Subjects.`
-    : `You're at ${todayChecks}/${minChecks} checks today. Aim for ${minChecks + 1}+ checks to build momentum.`;
+    ? `You're currently at ${todayChecks}/${minChecks} checks today. Hit ${minChecks} to stay on track — pick one quick quest like Exercise, DSA Vault, or Core Subjects.`
+    : `You're at ${todayChecks}/${minChecks} checks today. Aim for ${minChecks} checks to build momentum.`;
 }
 
 function extractMemoryNote(message = '') {
@@ -1105,11 +1105,11 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
   const tone =
     todayChecks >= minChecks + 2
       ? 'very appreciative, warm, and energized (he is on track to rank up this month!)'
-      : todayChecks >= minChecks + 1
+      : todayChecks >= minChecks
         ? 'warm and encouraging (he cleared the safe daily check mark today)'
         : lowDays >= strictDays
-          ? `STRICT, BLUNT, AND RUDE — he has had <= ${minChecks} checks for ${lowDays} days in a row. Call out his slacking directly, accept no weak excuses, and demand action.`
-          : `firm and inquisitive — he has <= ${minChecks} checks today, ask him what happened and push him to hit ${minChecks + 1}+ checks.`;
+          ? `STRICT, BLUNT, AND RUDE — he has had < ${minChecks} checks for ${lowDays} completed days in a row. Call out his slacking directly, accept no weak excuses, and demand action.`
+          : `firm and inquisitive — he has < ${minChecks} checks today, ask him what happened and push him to hit ${minChecks} checks.`;
 
   if (!apiKey) {
     return res.json({

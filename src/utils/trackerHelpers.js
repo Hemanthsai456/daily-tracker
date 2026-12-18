@@ -709,7 +709,7 @@ export function getLowCheckDaysStreak(
     }
     const minForDay = getMinChecksForDate(rules, key);
     const count = getChecksForDate(sections, key);
-    if (count <= minForDay) {
+    if (count < minForDay) {
       lowDays += 1;
       cursor.setDate(cursor.getDate() - 1);
     } else {
@@ -754,8 +754,17 @@ export function getMaiSenseiStatus(
       mood: 'good',
       todayChecks,
       lowDays,
-      headline: `${todayChecks} checks today — Safe & steady`,
-      message: `You passed the ${minChecks + 1}-check mark today. Solid consistency — push for ${minChecks + 2}+ if you want faster rank-ups.`,
+      headline: `${todayChecks}/${minChecks} checks today — Safe & steady`,
+      message: `You cleared the ${minChecks}-check minimum today (${todayChecks} checks). Solid consistency — push for ${minChecks + 2}+ if you want faster rank-ups.`,
+    };
+  }
+  if (todayChecks >= minChecks) {
+    return {
+      mood: 'good',
+      todayChecks,
+      lowDays,
+      headline: `${todayChecks}/${minChecks} checks today — Target met`,
+      message: `You hit today's ${minChecks}-check minimum. You're in the safe zone — push for ${minChecks + 2}+ for faster rank-ups.`,
     };
   }
   if (lowDays >= strictDays) {
@@ -763,8 +772,8 @@ export function getMaiSenseiStatus(
       mood: 'strict',
       todayChecks,
       lowDays,
-      headline: `Strict Alert: ${lowDays} days at ≤ ${minChecks} checks`,
-      message: `${lowDays} days in a row without proper check-ins (${todayChecks} today). Stop making excuses — lock in and clear at least ${minChecks + 1} checks right now.`,
+      headline: `Strict Alert: ${lowDays} days below ${minChecks} checks`,
+      message: `${lowDays} completed days in a row below ${minChecks} checks (${todayChecks}/${minChecks} today). Stop making excuses — lock in and clear at least ${minChecks} checks right now.`,
     };
   }
   return {
@@ -772,10 +781,7 @@ export function getMaiSenseiStatus(
     todayChecks,
     lowDays,
     headline: `${todayChecks}/${minChecks} checks today`,
-    message:
-      todayChecks < minChecks
-        ? `You're at ${todayChecks}/${minChecks} checks today (+${rules?.xpBelowMin ?? 2} XP each). Hit ${minChecks} to unlock ${rules?.xpPerCheck ?? 4} XP/check!`
-        : `You hit ${minChecks} checks, but ≤ ${minChecks} is the bare minimum. Aim for ${minChecks + 1}+!`,
+    message: `You're at ${todayChecks}/${minChecks} checks today (+${rules?.xpBelowMin ?? 2} XP each). Hit ${minChecks} to unlock ${rules?.xpPerCheck ?? 4} XP/check!`,
   };
 }
 

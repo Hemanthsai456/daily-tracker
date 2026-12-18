@@ -63,9 +63,9 @@ export default function RemindersView({
     if (perm === 'granted') {
       new Notification('Mai Tracker Reminders Active', {
         body:
-          mai.todayChecks <= todayThreshold
+          mai.todayChecks < todayThreshold
             ? mai.message
-            : `Reminders armed. Keep hitting ${todayThreshold + 1}+ checks daily!`,
+            : `Reminders armed. Keep hitting ${todayThreshold}+ checks daily!`,
       });
     }
   }
@@ -211,7 +211,7 @@ export default function RemindersView({
               }
             }}
             placeholder={
-              mai.todayChecks <= todayThreshold
+              mai.todayChecks < todayThreshold
                 ? 'Reply to Mai Sensei (Shift+Enter for new line)...'
                 : 'Chat with Mai Sensei (Shift+Enter for new line)...'
             }
