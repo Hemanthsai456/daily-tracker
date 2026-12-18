@@ -697,11 +697,14 @@ export function getLowCheckDaysStreak(
   rules = DEFAULT_RULES,
   startDate = TRACKER_BASELINE_DATE
 ) {
+  const effectiveBaseline = getEffectiveBaseline(startDate);
   let lowDays = 0;
   const cursor = new Date();
+  // Count consecutive completed past days (starting from yesterday), not today in progress
+  cursor.setDate(cursor.getDate() - 1);
   for (let i = 0; i < 14; i++) {
     const key = formatDateKey(cursor);
-    if (startDate && key < startDate) {
+    if (effectiveBaseline && key < effectiveBaseline) {
       break;
     }
     const minForDay = getMinChecksForDate(rules, key);

@@ -1029,7 +1029,26 @@ app.post('/api/inspect-profile', requireAuth, async (req, res) => {
   }
 });
 
-function getLocalMaiReply({ todayChecks, minChecks = 5, lowDays, rankInfo, message = '' }) {
+function getLocalMaiReply({
+  todayChecks,
+  minChecks = 5,
+  strictDays = 5,
+  lowDays,
+  rankInfo,
+  message = '',
+  fullContext = null,
+}) {
+  const checked = fullContext?.checkedTodayTitles || [];
+  if (/\b(xp|rank|level)\b/i.test(message)) {
+    const xp = rankInfo?.totalXp ?? 0;
+    return `You're ${rankInfo?.rank || 'F-Rank'} (Lv. ${rankInfo?.level ?? 1}, ${xp} total XP, ${rankInfo?.xpInLevel ?? 0}/${rankInfo?.xpForLevel ?? 120} in current level). Today: ${todayChecks}/${minChecks} checks.`;
+  }
+  if (/\b(check|tick|done|today|progress|status|month|year)\b/i.test(message)) {
+    const mStats = fullContext?.monthlyStats;
+    const monthPart = mStats ? ` This month: ${mStats.completedDays}/${mStats.totalDays} active days (${mStats.pct}%).` : '';
+    const tickedPart = checked.length > 0 ? ` Ticked today: ${checked.slice(0, 5).join(', ')}.` : '';
+    return `Live count: ${todayChecks}/${minChecks} checks today.${tickedPart}${monthPart}`;
+  }
   if (/\b(tired|sleep|exhausted|rest)\b/i.test(message)) {
     return `You're at ${todayChecks}/${minChecks} checks today. If you're genuinely wiped out, get proper sleep so tomorrow isn't wasted — or do one light check first if you still have 10 minutes.`;
   }
@@ -1042,8 +1061,8 @@ function getLocalMaiReply({ todayChecks, minChecks = 5, lowDays, rankInfo, messa
   if (todayChecks >= minChecks + 1) {
     return `Nice job clearing ${todayChecks} checks today (target ${minChecks}). You're in the safe zone — push for ${minChecks + 2}+ if you have energy left.`;
   }
-  if (lowDays >= 5) {
-    return `${lowDays} straight days at ≤ ${minChecks} checks (${todayChecks} today). Stop stalling, Hemanth — knock out a couple of quick checks right now.`;
+  if (lowDays >= strictDays) {
+    return `${lowDays} straight completed days at ≤ ${minChecks} checks (${todayChecks} today). Stop stalling, Hemanth — knock out a couple of quick checks right now.`;
   }
   return message
     ? `You're currently at ${todayChecks}/${minChecks} checks today. Hit ${minChecks + 1}+ to stay ahead — pick one quick quest like Exercise, DSA Vault, or Core Subjects.`
@@ -1097,7 +1116,7 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
       ok: true,
       mode: 'local',
       memoryNote,
-      advice: getLocalMaiReply({ todayChecks, minChecks, lowDays, rankInfo, message }),
+      advice: getLocalMaiReply({ todayChecks, minChecks, strictDays, lowDays, rankInfo, message, fullContext }),
     });
   }
 
@@ -1154,10 +1173,12 @@ Otherwise do not include [MEMORY:].`;
     }
 
     const modelsToTry = [
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
       'gemini-flash-lite-latest',
-      'gemini-3-flash-preview',
     ];
     let advice = null;
+    let lastGeminiError = '';
 
     for (const model of modelsToTry) {
       try {
@@ -1180,9 +1201,13 @@ Otherwise do not include [MEMORY:].`;
           const data = await response.json();
           advice = data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
           if (advice) break;
+        } else {
+          lastGeminiError = `HTTP ${response.status}`;
+          console.error(`[mai-sensei] ${model} failed with status ${response.status}`);
         }
-      } catch {
-        // Try next model
+      } catch (err) {
+        lastGeminiError = err.message;
+        console.error(`[mai-sensei] ${model} error:`, err.message);
       }
     }
 
@@ -1190,8 +1215,9 @@ Otherwise do not include [MEMORY:].`;
       return res.json({
         ok: true,
         mode: 'local-fallback',
+        fallbackReason: lastGeminiError || 'Gemini unavailable',
         memoryNote,
-        advice: getLocalMaiReply({ todayChecks, minChecks, lowDays, rankInfo, message }),
+        advice: getLocalMaiReply({ todayChecks, minChecks, strictDays, lowDays, rankInfo, message, fullContext }),
       });
     }
 
@@ -1207,7 +1233,7 @@ Otherwise do not include [MEMORY:].`;
       ok: true,
       mode: 'local-fallback',
       memoryNote,
-      advice: getLocalMaiReply({ todayChecks, minChecks, lowDays, rankInfo, message }),
+      advice: getLocalMaiReply({ todayChecks, minChecks, strictDays, lowDays, rankInfo, message, fullContext }),
     });
   }
 });
