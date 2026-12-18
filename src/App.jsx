@@ -73,6 +73,8 @@ export default function App() {
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const [ephemeralGeminiKey, setEphemeralGeminiKey] = useState('');
   const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
+  const [offlineLoadError, setOfflineLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
 
   const lastNotifiedDateRef = useRef('');
   const dirtyRef = useRef(false);
@@ -267,6 +269,7 @@ export default function App() {
         if (!res.ok) throw new Error('API unavailable');
         const envelope = await res.json();
         if (cancelled || reqSeq !== getSeqRef.current) return;
+        setOfflineLoadError('');
 
         const serverVersion = typeof envelope?.version === 'number' ? envelope.version : 1;
         const raw = envelope && envelope.state && typeof envelope.version === 'number' ? envelope.state : envelope;
@@ -386,6 +389,11 @@ export default function App() {
               );
             }
             setState(restored);
+            setOfflineLoadError('');
+          } else {
+            setOfflineLoadError(
+              'Unable to reach the server and no local cache is available. Check your connection and retry.'
+            );
           }
         }
       } finally {
@@ -421,7 +429,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('online', onOnline);
     };
-  }, [authToken]);
+  }, [authToken, reloadTick]);
 
   // Persist state changes immediately and flush on tab close/hide
   useEffect(() => {
@@ -572,11 +580,27 @@ export default function App() {
 
   if (!state) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0d1117] text-slate-300">
-        <div className="flex items-center gap-3 font-anime text-base">
-          <Sparkles className="h-5 w-5 animate-spin text-sky-400" />
-          Loading Mai Tracker...
-        </div>
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#0d1117] px-4 text-center text-slate-300">
+        {offlineLoadError ? (
+          <>
+            <p className="max-w-md text-xs text-rose-300">{offlineLoadError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setOfflineLoadError('');
+                setReloadTick((t) => t + 1);
+              }}
+              className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
+            >
+              Retry Connection
+            </button>
+          </>
+        ) : (
+          <div className="flex items-center gap-3 font-anime text-base">
+            <Sparkles className="h-5 w-5 animate-spin text-sky-400" />
+            Loading Mai Tracker...
+          </div>
+        )}
       </div>
     );
   }

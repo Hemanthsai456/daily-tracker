@@ -171,7 +171,7 @@ export default function CheckInView({
 
       {/* Vertical Monthly Matrix Table */}
       <div className="clean-panel overflow-hidden rounded-2xl">
-        <div className="max-h-[68vh] overflow-auto">
+        <div className="max-h-[68vh] overflow-auto overscroll-x-contain">
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-20 bg-[#10151f]">
               <tr className="border-b border-slate-800">
@@ -192,14 +192,19 @@ export default function CheckInView({
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={() => handleDrop(item.id)}
                       onDragEnd={() => setDraggedId(null)}
-                      onTouchStart={() => setDraggedId(item.id)}
-                      onTouchEnd={handleTouchEnd}
                       className={`min-w-24 cursor-grab select-none border-r border-slate-800/70 px-2 py-2 text-center align-top transition last:border-r-0 active:cursor-grabbing sm:min-w-28 sm:px-2.5 ${
                         draggedId === item.id ? 'opacity-40' : ''
                       }`}
                     >
                       <div className="mb-1 flex items-center justify-center gap-1">
-                        <GripVertical className="h-3 w-3 shrink-0 text-slate-600" />
+                        <span
+                          onTouchStart={() => setDraggedId(item.id)}
+                          onTouchEnd={handleTouchEnd}
+                          className="touch-none p-0.5"
+                          title="Drag to reorder column"
+                        >
+                          <GripVertical className="h-3 w-3 shrink-0 text-slate-600" />
+                        </span>
                         <button
                           onClick={() => onSelectSection(section.id)}
                           className={`inline-block rounded border px-1.5 py-0.5 text-[9px] font-semibold ${theme.badge}`}
