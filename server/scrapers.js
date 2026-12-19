@@ -110,9 +110,11 @@ export async function inspectGitHub(profileUrl, token, options = {}) {
   const eventsLimited = !eventsOk || (Array.isArray(events) && events.length >= 30);
   const publicRepoCount = user.public_repos ?? 0;
   const privateRepoCount = isAuthenticatedOwner
-    ? (user.total_private_repos ??
-        user.owned_private_repos ??
-        (Array.isArray(allRepos) ? allRepos.filter((r) => r.private).length : 0))
+    ? Math.max(
+        Number(user.total_private_repos) || 0,
+        Number(user.owned_private_repos) || 0,
+        Array.isArray(allRepos) ? allRepos.filter((r) => r.private).length : 0
+      )
     : 0;
   const totalRepoCount = isAuthenticatedOwner
     ? Math.max(

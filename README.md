@@ -68,3 +68,7 @@ daily-tracker/
 ├── .gitignore            # Ignores node_modules, dist, .env, and personal tracker-db.json
 └── package.json
 ```
+
+## Future Enhancements
+
+- **Rank-Up Cinematic Animations**: Big tier-specific full-screen animations for each rank promotion from `F-Rank` to `S-Rank` (complementing the current full-screen `Level Up!` animation).
