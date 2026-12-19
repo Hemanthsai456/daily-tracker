@@ -40,10 +40,36 @@ export async function inspectGitHub(profileUrl, token, options = {}) {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
+  let isAuthenticatedOwner = false;
+  let authUser = null;
+  if (token) {
+    try {
+      const authRes = await fetch('https://api.github.com/user', { headers });
+      if (authRes.ok) {
+        const candidate = await authRes.json();
+        if (candidate?.login && candidate.login.toLowerCase() === username.toLowerCase()) {
+          isAuthenticatedOwner = true;
+          authUser = candidate;
+        }
+      }
+    } catch {
+      // Fall back to public endpoints
+    }
+  }
+
+  const eventsUrl = isAuthenticatedOwner
+    ? `https://api.github.com/users/${encodeURIComponent(username)}/events?per_page=30`
+    : `https://api.github.com/users/${encodeURIComponent(username)}/events/public?per_page=30`;
+  const reposUrl = isAuthenticatedOwner
+    ? 'https://api.github.com/user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100'
+    : `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=5`;
+
   const [userRes, eventsRes, reposRes] = await Promise.all([
-    fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, { headers }),
-    fetch(`https://api.github.com/users/${encodeURIComponent(username)}/events/public?per_page=30`, { headers }),
-    fetch(`https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=5`, { headers }),
+    isAuthenticatedOwner
+      ? Promise.resolve({ ok: true, json: async () => authUser })
+      : fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, { headers }),
+    fetch(eventsUrl, { headers }),
+    fetch(reposUrl, { headers }),
   ]);
 
   if (!userRes.ok) {
@@ -53,7 +79,8 @@ export async function inspectGitHub(profileUrl, token, options = {}) {
   const user = await userRes.json();
   const eventsOk = eventsRes.ok;
   const events = eventsOk ? await eventsRes.json() : [];
-  const repos = reposRes.ok ? await reposRes.json() : [];
+  const allRepos = reposRes.ok ? await reposRes.json() : [];
+  const repos = Array.isArray(allRepos) ? allRepos.slice(0, 5) : [];
 
   const tzOffsetMinutes = Number.isFinite(Number(options.tzOffsetMinutes))
     ? Number(options.tzOffsetMinutes)
@@ -81,29 +108,54 @@ export async function inspectGitHub(profileUrl, token, options = {}) {
   }
 
   const eventsLimited = !eventsOk || (Array.isArray(events) && events.length >= 30);
+  const publicRepoCount = user.public_repos ?? 0;
+  const privateRepoCount = isAuthenticatedOwner
+    ? (user.total_private_repos ??
+        user.owned_private_repos ??
+        (Array.isArray(allRepos) ? allRepos.filter((r) => r.private).length : 0))
+    : 0;
+  const totalRepoCount = isAuthenticatedOwner
+    ? Math.max(
+        publicRepoCount + privateRepoCount,
+        Array.isArray(allRepos) ? allRepos.length : 0
+      )
+    : publicRepoCount;
+
+  const metrics = isAuthenticatedOwner
+    ? [
+        { label: 'Total Repos', value: totalRepoCount },
+        { label: 'Public / Private', value: `${publicRepoCount} / ${privateRepoCount}` },
+        { label: 'Followers', value: user.followers ?? 0 },
+        { label: 'Pushes Today', value: eventsOk ? pushesToday : 'Unavailable' },
+        { label: 'Commits in Recent Pushes', value: eventsOk ? commitsInPushesToday : 'Unavailable' },
+        { label: 'Recent PR Events', value: eventsOk ? prsRecent : 'Unavailable' },
+      ]
+    : [
+        { label: 'Public Repos', value: publicRepoCount },
+        { label: 'Followers', value: user.followers ?? 0 },
+        { label: 'Public Pushes Today', value: eventsOk ? pushesToday : 'Unavailable' },
+        { label: 'Commits in Public Pushes', value: eventsOk ? commitsInPushesToday : 'Unavailable' },
+        { label: 'Recent PR Events', value: eventsOk ? prsRecent : 'Unavailable' },
+      ];
 
   return {
     platform: 'github',
-    username,
-    displayName: user.name || username,
+    username: user.login || username,
+    displayName: user.name || user.login || username,
     avatarUrl: user.avatar_url,
     profileUrl: user.html_url,
-    metrics: [
-      { label: 'Public Repos', value: user.public_repos ?? 0 },
-      { label: 'Followers', value: user.followers ?? 0 },
-      { label: 'Public Pushes Today', value: eventsOk ? pushesToday : 'Unavailable' },
-      { label: 'Commits in Public Pushes', value: eventsOk ? commitsInPushesToday : 'Unavailable' },
-      { label: 'Recent PR Events', value: eventsOk ? prsRecent : 'Unavailable' },
-    ],
-    recentActivity: Array.isArray(repos)
-      ? repos.map((r) => ({
-          title: r.name,
-          subtitle: `${r.language || 'Repo'} • ★ ${r.stargazers_count}`,
-          url: r.html_url,
-        }))
-      : [],
+    metrics,
+    recentActivity: repos.map((r) => ({
+      title: r.private ? `${r.name} (Private)` : r.name,
+      subtitle: `${r.language || 'Repo'} • ★ ${r.stargazers_count}`,
+      url: r.html_url,
+    })),
     dataScopeNote: !eventsOk
-      ? `GitHub public events unavailable (${eventsRes.status})`
+      ? `GitHub events unavailable (${eventsRes.status})`
+      : isAuthenticatedOwner
+      ? eventsLimited
+        ? 'Includes public + private repos visible to token (last 30 events)'
+        : 'Includes public + private repos and recent events visible to token'
       : eventsLimited
       ? 'Based on last 30 public events only (excludes private activity)'
       : 'Based on recent public events (excludes private activity)',

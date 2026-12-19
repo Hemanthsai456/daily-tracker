@@ -10,6 +10,7 @@ import ProfileSyncPanel from './components/ProfileSyncPanel';
 import ProfileModal from './components/ProfileModal';
 import RemindersView from './components/RemindersView';
 import MaiSenseiDrawer from './components/MaiSenseiDrawer';
+import LevelUpOverlay from './components/LevelUpOverlay';
 import {
   AddQuestModal,
   AddSectionModal,
@@ -33,6 +34,7 @@ import {
   evaluateReminderDue,
   getMaiSenseiStatus,
   getMinChecksForDate,
+  getRankInfo,
   getTodayKey,
   normalizeState,
   recomputeTotalXp,
@@ -75,6 +77,7 @@ export default function App() {
   const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
   const [offlineLoadError, setOfflineLoadError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
+  const [levelUpEvent, setLevelUpEvent] = useState(null);
 
   const lastNotifiedDateRef = useRef('');
   const dirtyRef = useRef(false);
@@ -624,6 +627,20 @@ export default function App() {
     return checkCount < minChecks ? checkCount * xpBelow : checkCount * xpNormal;
   }
 
+  function maybeTriggerLevelUp(prevState, nextState) {
+    const beforeRank = getRankInfo(prevState?.profile?.xp || 0);
+    const afterRank = getRankInfo(nextState?.profile?.xp || 0);
+    if (afterRank.level > beforeRank.level) {
+      setLevelUpEvent({
+        oldLevel: beforeRank.level,
+        newLevel: afterRank.level,
+        rank: afterRank.rank,
+        title: afterRank.title,
+        totalXp: afterRank.totalXp,
+      });
+    }
+  }
+
   function handleIncrementItem(sectionId, itemId) {
     const current = stateRef.current;
     if (!current) return;
@@ -635,6 +652,7 @@ export default function App() {
       today
     );
     updateTrackerState(() => nextState);
+    maybeTriggerLevelUp(current, nextState);
     if (justCompleted) fireConfetti();
     const sign = xpDelta > 0 ? '+' : '';
     showToast(
@@ -677,6 +695,7 @@ export default function App() {
       today
     );
     updateTrackerState(() => nextState);
+    if (xpDelta > 0) maybeTriggerLevelUp(current, nextState);
     if (isToday && xpDelta !== 0) {
       const sign = xpDelta > 0 ? '+' : '';
       showToast(
@@ -1419,6 +1438,8 @@ export default function App() {
           }))
         }
       />
+
+      <LevelUpOverlay event={levelUpEvent} onClose={() => setLevelUpEvent(null)} />
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-slate-700 bg-[#141923] px-4 py-2 font-anime text-xs font-bold text-sky-300 shadow-lg">
