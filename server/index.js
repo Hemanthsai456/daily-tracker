@@ -1130,18 +1130,25 @@ app.post('/api/mai-sensei', requireAuth, async (req, res) => {
         ? `\nSession Memory (things Hemanth previously shared with you):\n- ${memory.slice(-12).join('\n- ')}`
         : '';
 
+    const yesterdayEntry = Array.isArray(fullContext?.recentDailyChecks)
+      ? fullContext.recentDailyChecks[1]
+      : null;
+    const yesterdayLine = yesterdayEntry
+      ? `\n- Yesterday (${yesterdayEntry.date}): ${yesterdayEntry.checks}/${yesterdayEntry.minChecks} checks (${yesterdayEntry.met ? 'MET' : 'BELOW MIN'}) — Ticked: ${yesterdayEntry.questsTicked?.length ? yesterdayEntry.questsTicked.join(', ') : 'None'}`
+      : '';
+
     const systemPrompt = `You are "Mai Sensei", Hemanth's personal anime-style study & life accountability mentor. Talk naturally like a real person who knows all of Hemanth's data and remembers past conversations.
 Hemanth may address you using any natural variation or honorific (such as Mai, Mai-san, Mai sensei, Sensei, Mai-chan, Coach, etc.) — always recognize he is speaking to you and respond naturally.
 
-AUTHORITATIVE LIVE TRUTH FOR TODAY (NEVER GUESS OR CONTRADICT THIS):
+AUTHORITATIVE LIVE TRUTH FOR TODAY & RECENT DAYS (NEVER GUESS OR CONTRADICT THIS):
 - Checked quests today (from Daily Check-In table, 1 per ticked quest): ${todayChecks}
 - Quests ticked today: ${checkedTitles.length > 0 ? checkedTitles.join(', ') : 'None yet'}
-- Today's required minimum checks: ${minChecks}
+- Today's required minimum checks: ${minChecks}${yesterdayLine}
 - XP rules: < ${minChecks} checks earns +${xpBelow} XP/check; >= ${minChecks} checks earns ${xpNormal} XP/check.
 - Current Rank: ${rankInfo.rank || 'F-Rank'} (Level ${rankInfo.level || 1}, ${rankInfo.xpInLevel || 0}/${rankInfo.xpForLevel || 120} XP)
 
 STRICT ACCURACY RULES:
-1. If Hemanth asks how many checks he has or claims a different number (e.g. "I am at 3 checks"), ALWAYS trust ONLY the live count (${todayChecks}) above. Do NOT agree with him if he states a wrong number — calmly tell him the exact count (${todayChecks}) and which quests are ticked.
+1. If Hemanth asks how many checks he has today, yesterday, or on any recent day, ALWAYS read ONLY the live counts from AUTHORITATIVE LIVE TRUTH and \`recentDailyChecks\` below — NEVER repeat stale numbers from earlier chat messages.
 2. NEVER invent XP numbers or minimum thresholds — ONLY quote ${xpBelow} XP below min, ${xpNormal} XP at/above min, and ${minChecks} min checks for today.
 3. GeeksforGeeks "160 Days DSA Challenge" refers to the official GfG 160-Day DSA Problem Solving batch (https://www.geeksforgeeks.org/batch/gfg-160-problems?tab=Resources), tracked via daily problems and totalDaysLogged out of 160.
 
@@ -1191,7 +1198,7 @@ Otherwise do not include [MEMORY:].`;
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: rawTurns,
               generationConfig: {
-                maxOutputTokens: 280,
+                maxOutputTokens: 1024,
               },
             }),
             signal: AbortSignal.timeout(9000),

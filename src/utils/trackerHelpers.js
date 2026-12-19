@@ -776,6 +776,15 @@ export function getMaiSenseiStatus(
       message: `${lowDays} completed days in a row below ${minChecks} checks (${todayChecks}/${minChecks} today). Stop making excuses — lock in and clear at least ${minChecks} checks right now.`,
     };
   }
+  if (lowDays > 0) {
+    return {
+      mood: 'warning',
+      todayChecks,
+      lowDays,
+      headline: `${todayChecks}/${minChecks} checks today`,
+      message: `You're at ${todayChecks}/${minChecks} checks today (+${rules?.xpBelowMin ?? 2} XP each). Yesterday missed the ${minChecks}-check goal (${lowDays} low day${lowDays > 1 ? 's' : ''}) — hit ${minChecks} today!`,
+    };
+  }
   return {
     mood: 'warning',
     todayChecks,
@@ -863,6 +872,26 @@ export function buildAiTrackerContext(state, { todayKey = getTodayKey(), year, m
     }),
   }));
 
+  const recentDailyChecks = [];
+  {
+    const [cy, cm, cd] = todayKey.split('-').map(Number);
+    const cursor = new Date(cy, cm - 1, cd);
+    for (let i = 0; i < 7; i++) {
+      const k = formatDateKey(cursor);
+      if (k < effectiveStartDate) break;
+      const minForDay = getMinChecksForDate(rules, k);
+      const checks = getChecksForDate(sectionsRaw, k);
+      recentDailyChecks.push({
+        date: k,
+        checks,
+        minChecks: minForDay,
+        met: checks >= minForDay,
+        questsTicked: getCheckedQuestTitles(sectionsRaw, k),
+      });
+      cursor.setDate(cursor.getDate() - 1);
+    }
+  }
+
   return {
     hunterName: state?.profile?.hunterName || 'Hemanth',
     baselineDate: TRACKER_BASELINE_DATE,
@@ -873,6 +902,7 @@ export function buildAiTrackerContext(state, { todayKey = getTodayKey(), year, m
     todayMinChecks: getMinChecksForDate(rules, todayKey),
     todayChecks: mai.todayChecks,
     checkedTodayTitles: getCheckedQuestTitles(sectionsRaw, todayKey),
+    recentDailyChecks,
     lowDaysStreak: mai.lowDays,
     mood: mai.mood,
     monthlyStats: {
