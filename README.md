@@ -4,7 +4,7 @@ A dynamic, single-user, anime-RPG-themed daily and weekly quest tracker built fo
 
 ## Features
 
-- **Anime RPG Quest System**: Earn XP, level up from `F-Rank` to `S-Rank`, maintain streaks, and track missed-day penalties.
+- **Anime RPG Quest System**: Earn XP, level up from `F-Rank` to `S-Rank` with a full-screen `Level Up!` overlay and tier-specific `Rank Up` cinematics (`F → S`), maintain streaks, and track missed-day penalties.
 - **Preloaded Personal Tracks**:
   - **LeetCode**: DSA Vault (Daily), DSA Studio (When time / Revision), DSA Quest, System Design Quest, SQL Quest & Maths Quest
   - **GitHub**: Projects & Open-Source
@@ -69,6 +69,7 @@ daily-tracker/
 └── package.json
 ```
 
-## Future Enhancements
+## Known Limitations
 
-- **Rank-Up Cinematic Animations**: Big tier-specific full-screen animations for each rank promotion from `F-Rank` to `S-Rank` (complementing the current full-screen `Level Up!` animation).
+- **Offline full-page reload**: There is no Service Worker caching `index.html`, though unsaved edits remain protected in `localStorage` until connectivity returns.
+- **GitHub events API**: Recent event counts reflect the last 30 events visible to your token.

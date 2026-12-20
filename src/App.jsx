@@ -11,6 +11,7 @@ import ProfileModal from './components/ProfileModal';
 import RemindersView from './components/RemindersView';
 import MaiSenseiDrawer from './components/MaiSenseiDrawer';
 import LevelUpOverlay from './components/LevelUpOverlay';
+import RankUpOverlay from './components/RankUpOverlay';
 import {
   AddQuestModal,
   AddSectionModal,
@@ -78,6 +79,7 @@ export default function App() {
   const [offlineLoadError, setOfflineLoadError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
   const [levelUpEvent, setLevelUpEvent] = useState(null);
+  const [rankUpEvent, setRankUpEvent] = useState(null);
 
   const lastNotifiedDateRef = useRef('');
   const dirtyRef = useRef(false);
@@ -630,6 +632,17 @@ export default function App() {
   function maybeTriggerLevelUp(prevState, nextState) {
     const beforeRank = getRankInfo(prevState?.profile?.xp || 0);
     const afterRank = getRankInfo(nextState?.profile?.xp || 0);
+    if (afterRank.totalXp > beforeRank.totalXp && afterRank.rank !== beforeRank.rank) {
+      setRankUpEvent({
+        oldRank: beforeRank.rank,
+        newRank: afterRank.rank,
+        newTitle: afterRank.title,
+        oldLevel: beforeRank.level,
+        newLevel: afterRank.level,
+        totalXp: afterRank.totalXp,
+      });
+      return;
+    }
     if (afterRank.level > beforeRank.level) {
       setLevelUpEvent({
         oldLevel: beforeRank.level,
@@ -1439,6 +1452,7 @@ export default function App() {
         }
       />
 
+      <RankUpOverlay event={rankUpEvent} onClose={() => setRankUpEvent(null)} />
       <LevelUpOverlay event={levelUpEvent} onClose={() => setLevelUpEvent(null)} />
 
       {toast && (
